@@ -44,6 +44,7 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 
 import org.ngengine.gui.GuiContext;
+import org.ngengine.platform.NGEPlatform;
 
 /**
  * Does nothing.
@@ -52,21 +53,47 @@ import org.ngengine.gui.GuiContext;
  */
 public class DummyImeComposer implements ImeComposer {
     private boolean open = false;
+    private Consumer<ImeCompositionEvent> listener;
+    private ImeCompositionEvent event;
 
     @Override
     public void open(GuiContext ctx, Consumer<ImeCompositionEvent> listener, ImeCompositionEvent event,
             Function<Character, Character> inputFilter, Function<String, Float> getLineWidth) {
         open = true;
+        this.listener = listener;
+        this.event = event;
     }
 
     @Override
     public void close() {
         open = false;
+        listener = null;
+        event = null;
     }
 
     @Override
     public boolean isOpen() {
         return open;
+    }
+
+    @Override
+    public void copyAll() {
+        if (!isOpen() || event == null) return;
+        NGEPlatform.get().setClipboardContent(event.getText());
+    }
+
+    @Override
+    public void pasteReplace() {
+        if (!isOpen() || event == null) return;
+        NGEPlatform.get().getClipboardContent().then(text -> {
+            if (isOpen() && event != null) {
+                event.setText(text);
+                if (listener != null) {
+                    listener.accept(event);
+                }
+            }
+            return null;
+        });
     }
 
 }
