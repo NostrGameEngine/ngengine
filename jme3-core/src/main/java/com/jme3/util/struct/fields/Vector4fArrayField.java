@@ -31,10 +31,13 @@
  */
 package com.jme3.util.struct.fields;
 
+import java.util.Arrays;
+
 import com.jme3.math.Vector4f;
+import com.jme3.util.struct.MutableStructField;
 import com.jme3.util.struct.StructField;
 
-public class Vector4fArrayField extends StructField<Vector4f[]> {
+public class Vector4fArrayField extends StructField<Vector4f[]> implements MutableStructField<Vector4f[]> {
     
     public Vector4fArrayField(int position, String name, Vector4f[] value) {
         super(position, name, value);
@@ -57,8 +60,24 @@ public class Vector4fArrayField extends StructField<Vector4f[]> {
      * 
      * @return
      */
+    @Override
     public Vector4f[] getValueForUpdate() {
         isUpdateNeeded = true;
         return value;
+    }
+
+    @Override
+    public boolean valueEquals(Object candidate) {
+        return candidate instanceof Vector4f[] && Arrays.equals(value, (Vector4f[]) candidate);
+    }
+
+    @Override
+    public void setToZero() {
+        for (int i = 0; i < value.length; i++) {
+            if (!Vector4f.ZERO.equals(value[i])) {
+                value[i].set(Vector4f.ZERO);
+                isUpdateNeeded = true;
+            }
+        }
     }
 }
