@@ -30,9 +30,38 @@ async function loadWasmGCRuntime(config) {
     const stackDeobfuscator = config.webStackDeobfuscator
         ?? config.web_stack_deobfuscator
         ?? false;
-    const instance = await teaVM.wasmGC.load("./webapp.wasm", {
+    const compression = config.webWasmCompression ?? config.web_wasm_compression ?? "none";
+    let wasmSource = "./webapp.wasm";
+    if (compression === "gzip") {
+        if (typeof DecompressionStream !== "function") {
+            throw new Error("This browser cannot decompress the gzip WebAssembly module");
+        }
+        const response = await fetch("./webapp.wasm.gz");
+        if (!response.ok || !response.body) {
+            throw new Error(`Could not download the gzip WebAssembly module: ${response.status}`);
+        }
+        const stream = response.body.pipeThrough(new DecompressionStream("gzip"));
+        wasmSource = await new Response(stream).arrayBuffer();
+    } else if (compression !== "none") {
+        throw new Error(`Unsupported WebAssembly compression: ${compression}`);
+    }
+    const instance = await teaVM.wasmGC.load(wasmSource, {
         scheduler: { timeSliceMillis: config.web_scheduler_budget_ms ?? 4 },
-        stackDeobfuscator: { enabled: Boolean(stackDeobfuscator) }
+        stackDeobfuscator: {
+            enabled: Boolean(stackDeobfuscator),
+            path: "./webapp.wasm-deobfuscator.wasm",
+            externalInfoPath: "./webapp.wasm.teadbg"
+        },
+        installImports(imports) {
+            // Older TeaVM snapshots forward WeakReference(null) to JS WeakRef, which throws.
+            const teavm = imports.teavm;
+            if (typeof teavm?.createWeakRef === "function") {
+                const createWeakRef = teavm.createWeakRef;
+                teavm.createWeakRef = (value, ref, queue) => value === null
+                    ? { deref: () => undefined }
+                    : createWeakRef.call(teavm, value, ref, queue);
+            }
+        }
     });
     if (!instance.exports || typeof instance.exports.main !== "function") {
         throw new Error("TeaVM Wasm GC module does not export main()");

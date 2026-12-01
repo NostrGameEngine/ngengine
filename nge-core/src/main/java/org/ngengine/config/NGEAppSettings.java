@@ -176,6 +176,7 @@ public class NGEAppSettings {
 
     @SuppressWarnings("unchecked")
     public void load(DataStore store) throws IOException{
+        if (!store.exists("ngeapp-custom.config")) return;
         StringSavableWrapper wrapper = (StringSavableWrapper) store.read("ngeapp-custom.config");
         if(wrapper != null && wrapper.get() != null && !wrapper.get().isBlank()){
             Map<Object,Object> raw = NGEPlatform.get().fromJSON(wrapper.get(), Map.class);

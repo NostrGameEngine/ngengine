@@ -6,6 +6,7 @@ electrolize-font/
 webapp.js
 webapp.js.map
 webapp.wasm
+webapp.wasm.gz
 webapp.wasm-runtime.js
 webapp.wasm.map
 webapp.wasm.teadbg

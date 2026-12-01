@@ -5,27 +5,31 @@ import vm from 'node:vm';
 
 const source = readFileSync(new URL('../../main/resources/splash.js', import.meta.url), 'utf8');
 
-async function launcher(config, capacitor, hasToggle = true) {
+async function launcher(config, capacitor, hasToggle = true, serviceWorker) {
     const toggle = { checked: false, disabled: true };
     let play;
     let launched;
+    const preload = [];
     const button = { addEventListener: (event, callback) => { play = callback; } };
     const splash = { querySelector: selector => selector === '#useWebWorker'
         ? (hasToggle ? toggle : null) : button };
     const context = vm.createContext({
         console,
-        window: { addEventListener() {} },
+        window: { addEventListener() {}, location: new URL('https://game.test/play/') },
+        navigator: serviceWorker ? { serviceWorker } : {},
+        sessionStorage: { removeItem() {} },
+        URL,
         document: { querySelector: () => splash },
         ...(capacitor ? { Capacitor: capacitor } : {})
     });
     vm.runInContext(source, context);
     context.loadConfig = async () => config;
-    context.startPreloader = async () => {};
+    if (!serviceWorker) context.startPreloader = async (...args) => { preload.push(args.slice(1)); return true; };
     context.updateProgress = () => {};
     context.ready = () => {};
     context.launchWebApp = (_splash, effective) => { launched = effective; };
     await context.main();
-    return { toggle, play: () => { play(); return launched; } };
+    return { toggle, preload, autoLaunch: launched, play: () => { play(); return launched; } };
 }
 
 test('worker toggle follows app settings and launcher defaults', async () => {
@@ -63,4 +67,30 @@ test('Play applies both override aliases without changing the original configura
 test('custom launch pages without a toggle retain their existing configuration', async () => {
     const config = { enable_web_worker: false };
     assert.equal((await launcher(config, undefined, false)).play(), config);
+});
+
+test('loose exports with auto-skip launch without waiting for a worker or a click', async () => {
+    const config = { auto_skip_preload: true, enable_web_worker: false };
+    const state = await launcher(config);
+    assert.equal(state.autoLaunch, config);
+    assert.equal(state.preload.length, 0);
+});
+
+test('bundled auto-skip waits for control but never queues a bulk preload', async () => {
+    const steps = [];
+    const serviceWorker = {
+        async register(path) {
+            steps.push(path);
+            return { update: async () => { steps.push('update'); } };
+        },
+        get ready() {
+            steps.push('ready');
+            this.controller = { postMessage: message => steps.push(message.type) };
+            return Promise.resolve();
+        },
+        addEventListener() {}
+    };
+    const config = { autoSkipPreload: true, bundle: 'game.zip' };
+    assert.equal((await launcher(config, undefined, true, serviceWorker)).autoLaunch, config);
+    assert.deepEqual(steps, ['/play/sw.js', 'update', 'ready']);
 });

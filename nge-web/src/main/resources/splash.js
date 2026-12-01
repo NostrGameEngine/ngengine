@@ -114,7 +114,7 @@ async function loadConfig(){
 
 
 // start the  launcher
-async function startPreloader(splashEl){
+async function startPreloader(splashEl, autoSkip = false){
     if ('serviceWorker' in navigator) {
         const baseURL = new URL('./', window.location.href);
         const serviceWorkerPath = new URL('sw.js', baseURL).pathname;
@@ -147,10 +147,12 @@ async function startPreloader(splashEl){
                 preloadController.postMessage({ type: "stop-preload" });
             }
             preloadController = controller;
-            controller.postMessage({
-                type: "start-preload",
-                config: CONFIG_PATH
-            });
+            if (!autoSkip) {
+                controller.postMessage({
+                    type: "start-preload",
+                    config: CONFIG_PATH
+                });
+            }
             return true;
         };
 
@@ -206,7 +208,7 @@ async function startPreloader(splashEl){
                     sessionStorage.setItem(reloadKey, "1");
                     console.log("No active service worker controller - reloading once");
                     window.location.reload();
-                    return;
+                    return false;
                 }
                 throw new Error("Service worker is active but does not control this page");
             }
@@ -217,10 +219,11 @@ async function startPreloader(splashEl){
             throw e;
         }
 
-        console.log("Service worker registered and preload requested");
+        return true;
     } else {
         console.warn("Service workers are not supported.");
         ready(splashEl);
+        return false;
     }
 
     
@@ -247,6 +250,15 @@ async function main(){
         return;
     }
     const config = await loadConfig();
+    const autoSkip = (config.autoSkipPreload ?? config.auto_skip_preload) === true;
+    if (autoSkip) {
+        // A loose export can fetch everything on demand. A ZIP needs a
+        // controlling service worker, but not a cache scan or asset preload.
+        if (!config.bundle || await startPreloader(splashEl, true)) {
+            await launchWebApp(splashEl, config);
+        }
+        return;
+    }
 
     const workerToggle = splashEl.querySelector("#useWebWorker");
     if (workerToggle) {
@@ -278,4 +290,4 @@ async function main(){
 
 
 
-window.addEventListener('load', main);
+window.addEventListener('DOMContentLoaded', main);
