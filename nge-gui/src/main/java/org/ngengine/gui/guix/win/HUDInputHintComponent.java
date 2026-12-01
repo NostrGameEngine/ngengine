@@ -124,6 +124,9 @@ public class HUDInputHintComponent extends AbstractComponent implements LogicFra
     }
 
     public void showInputHints(InputDevice device, int input) {
+        if (device == activeDevice && activeInput != null && activeInput == input && !inputHintsDirty) {
+            return;
+        }
         InputHintKey key = InputHintKey.of(device, input);
         if (key == null || !hints.containsKey(key)) {
             return;
@@ -135,7 +138,7 @@ public class HUDInputHintComponent extends AbstractComponent implements LogicFra
     }
 
     public void showInputHintsForDevice(InputDevice device) {
-        if (device == null) {
+        if (device == null || (device == activeDevice && activeInput == null && !inputHintsDirty)) {
             return;
         }
         activeDevice = device;
