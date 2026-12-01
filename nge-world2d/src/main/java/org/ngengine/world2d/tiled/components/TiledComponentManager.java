@@ -35,6 +35,7 @@ package org.ngengine.world2d.tiled.components;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 
+import org.ngengine.box2d4j.b2BodyId;
 import org.ngengine.box2d4j.b2ContactBeginTouchEvent;
 import org.ngengine.box2d4j.b2ContactEndTouchEvent;
 import org.ngengine.box2d4j.b2WorldId;
@@ -45,6 +46,7 @@ import org.ngengine.components.runners.ComponentInitializer;
 import org.ngengine.components.runners.ComponentUpdater;
 import org.ngengine.config.NGEAppSettings;
 import org.ngengine.world2d.TiledWorld2d;
+import org.ngengine.world2d.tiled.components.fragments.TiledPhysicsLogicFragment;
 
 import com.jme3.renderer.RenderManager;
 import com.jme3.scene.Spatial;
@@ -289,6 +291,17 @@ public class TiledComponentManager extends AbstractComponentManager {
 
                 physicsMng.afterTiledPhysicsContact(this, cmp, entityA, entityB, colliderA, colliderB,
                         contact);
+            }
+        }
+    }
+
+    public void dispatchPhysicsChange(TiledEntity entity, b2BodyId body, boolean fixturesChanged,
+            boolean transformChanged, float x, float y, float angle) {
+        for (ComponentMount mount : componentMounts) {
+            if (mount.enabled && mount.component instanceof TiledPhysicsLogicFragment) {
+                TiledPhysicsLogicFragment fragment = (TiledPhysicsLogicFragment) mount.component;
+                if (fixturesChanged) fragment.onPhysicsFixturesChange(this, entity, body);
+                if (transformChanged) fragment.onPhysicsTransformChange(this, entity, body, x, y, angle);
             }
         }
     }

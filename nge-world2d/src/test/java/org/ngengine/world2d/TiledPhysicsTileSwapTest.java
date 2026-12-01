@@ -1,6 +1,7 @@
 package org.ngengine.world2d;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -9,6 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.concurrent.atomic.AtomicBoolean;
 
+import com.jme3.math.Vector2f;
 import org.ngengine.box2d4j.b2BodyId;
 import org.ngengine.box2d4j.b2Circle;
 import org.ngengine.box2d4j.b2ShapeDef;
@@ -16,9 +18,15 @@ import org.ngengine.box2d4j.b2ShapeId;
 import org.ngengine.box2d4j.b2Vec2;
 import org.ngengine.box2d4j.b2WorldId;
 import org.junit.jupiter.api.Test;
+import org.ngengine.Components;
+import org.ngengine.components.AbstractComponent;
+import org.ngengine.components.AbstractComponentManager;
+import org.ngengine.components.ComponentManager;
 import org.ngengine.config.NGEAppSettings;
 import org.ngengine.world2d.box2d.TiledPhysicsComponent;
 import org.ngengine.world2d.box2d.Box2dHelper;
+import org.ngengine.world2d.tiled.components.fragments.TiledPhysicsLogicFragment;
+import org.ngengine.world2d.tiled.core.TiledEntity;
 import org.ngengine.world2d.tiled.core.TiledMap;
 import org.ngengine.world2d.tiled.core.TiledObjectLayer;
 import org.ngengine.world2d.tiled.core.entity.TiledObjectEntity;
@@ -119,6 +127,115 @@ class TiledPhysicsTileSwapTest {
         assertDoesNotThrow(physics::refreshPhysics);
         assertTrue(physics.hasBody());
         assertFalse(B2_ID_EQUALS(destroyedBody, physics.getBody()));
+    }
+
+    @Test
+    void settersAndBox2dMotionNotifyEntityAndMapListenersAfterPhysics() {
+        TiledMap map = new TiledMap(1, 1);
+        map.setTileWidth(64);
+        map.setTileHeight(64);
+        var def = b2DefaultWorldDef();
+        def.gravity = new b2Vec2();
+        b2WorldId physicsWorld = b2CreateWorld(def);
+        try {
+            TiledWorld2d world = new TiledWorld2d("test", map, physicsWorld, 1, null);
+            TiledObjectLayer layer = new TiledObjectLayer();
+            map.addLayer(layer);
+            TiledObjectEntity entity = new TiledObjectEntity(1, 32, 64, tileWithCollision(true));
+            layer.add(entity);
+            var mapListener = new PhysicsListener(world);
+            var entityListener = new PhysicsListener(world);
+            var physics = new TiledPhysicsComponent();
+            Components.mount(map, mapListener).enable();
+            Components.mount(entity, entityListener).enable();
+            Components.mount(entity, physics).enable();
+            map.getComponentManager().setParent(new AbstractComponentManager() {});
+            entity.getComponentManager().setParent(map.getComponentManager());
+            map.getComponentManager().update(world, map, null, null, 0f);
+            entity.getComponentManager().update(world, map, layer, entity, 0f);
+            b2BodyId body = physics.getBody();
+            assertNotNull(body);
+            assertEquals(0, mapListener.fixtures);
+            world.dispatchPhysicsChanges();
+            assertEquals(1, mapListener.fixtures);
+            assertEquals(1, entityListener.fixtures);
+
+            int before = mapListener.transforms;
+            world.beginPhysicsStep();
+            physics.setPhysicsWorldPosition(new Vector2f(3f, 4f));
+            physics.setPhysicsWorldPosition(new Vector2f(5f, 6f));
+            physics.setPhysicsWorldRotation(.5f);
+            assertEquals(before, mapListener.transforms);
+            world.endPhysicsStep();
+            assertEquals(before, mapListener.transforms);
+            world.dispatchPhysicsChanges();
+            assertEquals(before + 1, mapListener.transforms);
+            assertEquals(mapListener.transforms, entityListener.transforms);
+            assertEquals(5f, mapListener.x, 0.0001f);
+            assertEquals(6f, mapListener.y, 0.0001f);
+            assertEquals(.5f, mapListener.angle, .001f);
+            assertEquals(physics.getPhysicsWorldRotation(), mapListener.angle);
+            physics.setPhysicsWorldPosition(new Vector2f(5f, 6f));
+            world.dispatchPhysicsChanges();
+            assertEquals(before + 1, mapListener.transforms);
+
+            b2Body_SetType(body, b2_dynamicBody);
+            physics.setLinearVelocity(new Vector2f(2f, 0f));
+            world.beginPhysicsStep();
+            b2World_Step(physicsWorld, .05f, 1);
+            TiledWorld2dManagerComponent.queueBodyTransformEvents(world);
+            world.endPhysicsStep();
+            world.dispatchPhysicsChanges();
+            assertEquals(before + 2, mapListener.transforms);
+            assertEquals(mapListener.transforms, entityListener.transforms);
+            assertTrue(mapListener.x > 5f);
+
+            physics.setCollisionEnabled(false);
+            world.dispatchPhysicsChanges();
+            assertEquals(2, mapListener.fixtures);
+            assertFalse(b2Body_IsEnabled(body));
+            world.destroyPhysics(body);
+            world.dispatchPhysicsChanges();
+            assertEquals(3, mapListener.fixtures);
+            assertFalse(mapListener.bodyValid);
+            assertEquals(before + 2, mapListener.transforms);
+        } finally {
+            b2DestroyWorld(physicsWorld);
+        }
+    }
+
+    private static final class PhysicsListener extends AbstractComponent implements TiledPhysicsLogicFragment {
+        private final TiledWorld2d world;
+        private int transforms, fixtures;
+        private float x, y, angle;
+        private boolean bodyValid;
+
+        private PhysicsListener(TiledWorld2d world) {
+            this.world = world;
+        }
+
+        @Override
+        protected void onEnable(ComponentManager manager, boolean firstTime) {}
+
+        @Override
+        protected void onDisable(ComponentManager manager) {}
+
+        @Override
+        public void onPhysicsTransformChange(ComponentManager manager, TiledEntity entity, b2BodyId body,
+                float x, float y, float angle) {
+            assertFalse(world.isDuringPhysicsStep());
+            transforms++;
+            this.x = x;
+            this.y = y;
+            this.angle = angle;
+        }
+
+        @Override
+        public void onPhysicsFixturesChange(ComponentManager manager, TiledEntity entity, b2BodyId body) {
+            assertFalse(world.isDuringPhysicsStep());
+            fixtures++;
+            bodyValid = b2Body_IsValid(body);
+        }
     }
 
     @Test

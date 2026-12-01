@@ -47,6 +47,8 @@ import java.util.function.Consumer;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
+import org.ngengine.box2d4j.b2BodyEvents;
+import org.ngengine.box2d4j.b2BodyMoveEvent;
 import org.ngengine.box2d4j.b2ContactBeginTouchEvent;
 import org.ngengine.box2d4j.b2ContactEndTouchEvent;
 import org.ngengine.box2d4j.b2ContactEvents;
@@ -66,6 +68,7 @@ import org.ngengine.runner.MainThreadRunner;
 import org.ngengine.store.DataStore;
 import org.ngengine.network.quantization.TransformQuantizer;
 import org.ngengine.world2d.box2d.Box2dUserData;
+import org.ngengine.world2d.box2d.TiledPhysicsComponent;
 import org.ngengine.world2d.debug.Box2dDebugger;
 
 import com.jme3.asset.AssetKey;
@@ -97,6 +100,7 @@ import static org.ngengine.box2d4j.B2.b2DestroyWorld;
 import static org.ngengine.box2d4j.B2.b2Shape_GetUserData;
 import static org.ngengine.box2d4j.B2.b2Shape_IsValid;
 import static org.ngengine.box2d4j.B2.b2World_IsValid;
+import static org.ngengine.box2d4j.B2.b2World_GetBodyEvents;
 import static org.ngengine.box2d4j.B2.b2World_GetContactEvents;
 import static org.ngengine.box2d4j.B2.b2World_Step;
 
@@ -310,8 +314,8 @@ public class TiledWorld2dManagerComponent extends AbstractComponent
         TiledWorld2d map = loadedMaps.remove(name);
         if (map != null) {
             transformQuantizers.remove(name);
-            map.clearPhysicsStepState();
             disableWorldComponentManagers(map.getMap());
+            map.clearPhysicsStepState();
             map.detachRenderTargets();
             if (map.getPhysics() != null && b2World_IsValid(map.getPhysics())) {
                 b2DestroyWorld(map.getPhysics());
@@ -523,10 +527,12 @@ public class TiledWorld2dManagerComponent extends AbstractComponent
                 map.beginPhysicsStep();
                 try {
                     b2World_Step(physics, tpf, 8);
+                    queueBodyTransformEvents(map);
                     dispatchContactEvents(map);
                 } finally {
                     map.endPhysicsStep();
                 }
+                map.dispatchPhysicsChanges();
             }
 
             boolean notifyComponents = true;
@@ -600,6 +606,19 @@ public class TiledWorld2dManagerComponent extends AbstractComponent
     }
 
     private final TiledEntity[] contactEntities = new TiledEntity[4];
+
+    static void queueBodyTransformEvents(TiledWorld2d world) {
+        b2BodyEvents events = b2World_GetBodyEvents(world.getPhysics());
+        for (int i = 0; i < events.moveCount; i++) {
+            b2BodyMoveEvent event = events.moveEvents[i];
+            if (!(event.userData instanceof Box2dUserData)) continue;
+            TiledEntity entity = ((Box2dUserData) event.userData).getEntity();
+            if (entity == null) continue;
+            TiledComponentManager manager = entity.getComponentManager();
+            TiledPhysicsComponent component = manager == null ? null : manager.getComponent(TiledPhysicsComponent.class);
+            if (component != null) component.reportSimulationTransform(world, entity, event.bodyId, event.transform);
+        }
+    }
 
     private void dispatchContactEvents(TiledWorld2d world) {
         b2ContactEvents events = b2World_GetContactEvents(world.getPhysics());

@@ -34,10 +34,12 @@ package org.ngengine.world2d.tiled.components.fragments;
 
 import org.ngengine.box2d4j.b2ContactBeginTouchEvent;
 import org.ngengine.box2d4j.b2ContactEndTouchEvent;
+import org.ngengine.box2d4j.b2BodyId;
 import org.ngengine.components.ComponentManager;
 import org.ngengine.components.fragments.Fragment;
 
 import org.ngengine.world2d.tiled.core.TiledBase;
+import org.ngengine.world2d.tiled.core.TiledEntity;
 import org.ngengine.world2d.tiled.core.entity.TiledObjectEntity;
 import jakarta.annotation.Nullable;
 
@@ -46,26 +48,42 @@ public interface TiledPhysicsLogicFragment extends Fragment{
 	 * Called when two fixtures begin to touch.
 	 * @param contact
 	 */
-	public void beforeTiledPhysicsContact(
+	default void beforeTiledPhysicsContact(
         ComponentManager mng,
         TiledBase entity,
         TiledBase collider,
         @Nullable TiledObjectEntity entityCollisionObject,
         @Nullable TiledObjectEntity colliderCollisionObject,
         b2ContactBeginTouchEvent contact
-    );
+    ) {}
 	
 	/**
 	 * Called when two fixtures cease to touch.
 	 * @param contact
 	 */
-	public void afterTiledPhysicsContact(
+	default void afterTiledPhysicsContact(
         ComponentManager mng,
         TiledBase entity,
         TiledBase collider,
         @Nullable TiledObjectEntity entityCollisionObject,
         @Nullable TiledObjectEntity colliderCollisionObject,
         b2ContactEndTouchEvent contact
-    );
+    ) {}
+
+    /**
+     * Called on the world update thread after the physics step, for both
+     * simulated motion and explicit transforms. Multiple changes to a body
+     * in the same step are reported with its final pose, in Box2D units/radians.
+     * Components on either the entity or its map can receive this event.
+     */
+    default void onPhysicsTransformChange(
+        ComponentManager manager, TiledEntity entity, b2BodyId body, float x, float y, float angle
+    ) {}
+
+    /**
+     * Called in the same phase when fixtures are added, rebuilt, enabled,
+     * disabled or removed. The body ID may already be invalid after removal.
+     */
+    default void onPhysicsFixturesChange(ComponentManager manager, TiledEntity entity, b2BodyId body) {}
 
 }

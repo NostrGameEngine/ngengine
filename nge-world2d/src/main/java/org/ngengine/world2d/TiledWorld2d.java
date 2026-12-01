@@ -38,6 +38,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.Deque;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Map.Entry;
 import java.util.WeakHashMap;
@@ -46,6 +47,7 @@ import java.util.logging.Logger;
 
 import org.ngengine.box2d4j.b2BodyId;
 import org.ngengine.box2d4j.b2JointId;
+import org.ngengine.box2d4j.b2Transform;
 import org.ngengine.box2d4j.b2WorldId;
 import org.ngengine.components.ComponentManager;
 import org.ngengine.components.ComponentManagerProvider;
@@ -53,6 +55,9 @@ import org.ngengine.components.ComponentManagerProvider;
 import com.jme3.scene.Node;
 import com.jme3.util.WeakCollection;
 
+import org.ngengine.world2d.box2d.Box2dUserData;
+import org.ngengine.world2d.tiled.components.TiledComponentManager;
+import org.ngengine.world2d.tiled.core.TiledEntity;
 import org.ngengine.world2d.tiled.core.TiledMap;
 import org.ngengine.world2d.tiled.renderer.MapRenderer;
 import org.ngengine.world2d.tiled.renderer.factory.SpriteFactory;
@@ -60,10 +65,15 @@ import org.ngengine.world2d.tiled.util.CoordinateSystem;
 import org.ngengine.world2d.tiled.util.TiledCoordinateSystem;
 import jakarta.annotation.Nullable;
 
+import static org.ngengine.box2d4j.B2.b2Body_GetTransform;
+import static org.ngengine.box2d4j.B2.b2Body_GetUserData;
 import static org.ngengine.box2d4j.B2.b2Body_IsValid;
 import static org.ngengine.box2d4j.B2.b2DestroyBody;
 import static org.ngengine.box2d4j.B2.b2DestroyJoint;
 import static org.ngengine.box2d4j.B2.b2Joint_IsValid;
+import static org.ngengine.box2d4j.B2.b2LoadBodyId;
+import static org.ngengine.box2d4j.B2.b2Rot_GetAngle;
+import static org.ngengine.box2d4j.B2.b2StoreBodyId;
 
 /**
  * A tiled world instance, contains everything needed to render the world, its 
@@ -82,7 +92,19 @@ public class TiledWorld2d implements ComponentManagerProvider {
     protected Collection<PovRenderer> povRenderers = new WeakCollection<>();
     protected Collection<PovRenderer> povRenderersRO = Collections.unmodifiableCollection(povRenderers);
     private final Deque<Runnable> postPhysicsStepQueue = new ArrayDeque<>();
+    private Map<Long, PhysicsChange> pendingPhysicsChanges = new LinkedHashMap<>();
+    private Map<Long, PhysicsChange> dispatchingPhysicsChanges = new LinkedHashMap<>();
     private boolean physicsStepInProgress;
+
+    private static final class PhysicsChange {
+        final TiledEntity entity;
+        boolean transform;
+        boolean fixtures;
+
+        PhysicsChange(TiledEntity entity) {
+            this.entity = entity;
+        }
+    }
     
     TiledWorld2d(String name, TiledMap map, b2WorldId physics, int ppm, SpriteFactory spriteFactory) {
         this.name = name;
@@ -354,6 +376,46 @@ public class TiledWorld2d implements ComponentManagerProvider {
     }
 
     /**
+     * Queues a notification from the world update thread. Low-level code that
+     * changes a Tiled body's Box2D fixtures directly may also notify here.
+     * Delivery is after stepping and deferred physics operations, before rendering.
+     */
+    public void queuePhysicsChange(TiledEntity entity, b2BodyId body, boolean transformChanged,
+            boolean fixturesChanged) {
+        if (entity == null || body == null || (!transformChanged && !fixturesChanged)) return;
+        PhysicsChange change = pendingPhysicsChanges.computeIfAbsent(b2StoreBodyId(body),
+                key -> new PhysicsChange(entity));
+        change.transform |= transformChanged;
+        change.fixtures |= fixturesChanged;
+    }
+
+    void dispatchPhysicsChanges() {
+        if (pendingPhysicsChanges.isEmpty()) return;
+        // A fragment can queue another change. Leave it for the next update.
+        Map<Long, PhysicsChange> changes = pendingPhysicsChanges;
+        pendingPhysicsChanges = dispatchingPhysicsChanges;
+        dispatchingPhysicsChanges = changes;
+        TiledComponentManager worldManager = map.getComponentManager();
+        try {
+            for (Entry<Long, PhysicsChange> item : changes.entrySet()) {
+                PhysicsChange change = item.getValue();
+                b2BodyId body = b2LoadBodyId(item.getKey());
+                b2Transform pose = change.transform && b2Body_IsValid(body) ? b2Body_GetTransform(body) : null;
+                float x = pose != null ? pose.p.x : 0f;
+                float y = pose != null ? pose.p.y : 0f;
+                float angle = pose != null ? b2Rot_GetAngle(pose.q) : 0f;
+                worldManager.dispatchPhysicsChange(change.entity, body, change.fixtures, pose != null, x, y, angle);
+                TiledComponentManager entityManager = change.entity.getComponentManager();
+                if (entityManager != null && entityManager != worldManager) {
+                    entityManager.dispatchPhysicsChange(change.entity, body, change.fixtures, pose != null, x, y, angle);
+                }
+            }
+        } finally {
+            changes.clear();
+        }
+    }
+
+    /**
      * Safely destroys a body immediately or after the current physics step.
      *
      * @param body the body to destroy, ignored when {@code null}
@@ -364,7 +426,11 @@ public class TiledWorld2d implements ComponentManagerProvider {
         }
         runAfterPhysicsStep(() -> {
             if (b2Body_IsValid(body)) {
+                Object userData = b2Body_GetUserData(body);
                 b2DestroyBody(body);
+                if (userData instanceof Box2dUserData) {
+                    queuePhysicsChange(((Box2dUserData) userData).getEntity(), body, false, true);
+                }
             }
         });
     }
@@ -397,6 +463,7 @@ public class TiledWorld2d implements ComponentManagerProvider {
     void clearPhysicsStepState() {
         physicsStepInProgress = false;
         postPhysicsStepQueue.clear();
+        pendingPhysicsChanges.clear();
     }
 
     private void flushPostPhysicsStepQueue() {

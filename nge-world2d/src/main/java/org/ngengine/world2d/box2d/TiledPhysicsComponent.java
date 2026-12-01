@@ -36,7 +36,9 @@ import java.util.logging.Logger;
 
 import org.ngengine.box2d4j.b2BodyId;
 import org.ngengine.box2d4j.b2Filter;
+import org.ngengine.box2d4j.b2Rot;
 import org.ngengine.box2d4j.b2ShapeId;
+import org.ngengine.box2d4j.b2Transform;
 import org.ngengine.box2d4j.b2Vec2;
 import org.ngengine.box2d4j.b2WorldId;
 import org.ngengine.Components;
@@ -94,6 +96,8 @@ public class TiledPhysicsComponent extends AbstractComponent
     private float worldRot;
     private boolean debugFixturesDumped;
     private boolean collisionEnabled = true;
+    private float reportedX = Float.NaN, reportedY = Float.NaN;
+    private float reportedCos = Float.NaN, reportedSin = Float.NaN;
 
     @Override
     public Component newInstance() {
@@ -115,10 +119,15 @@ public class TiledPhysicsComponent extends AbstractComponent
     }
 
     public void setPhysicsWorldPosition(Vector2f pos){
-
+        TiledWorld2d world = getInstanceOf(TiledWorld2d.class);
+        if (world != null && world.isDuringPhysicsStep()) {
+            Vector2f pending = pos.clone();
+            world.runAfterPhysicsStep(() -> setPhysicsWorldPosition(pending));
+            return;
+        }
         this.worldPos.set(pos);
         if (hasBody()) {
-            b2Body_SetTransform(body, tmpVec2.set(pos.x, pos.y), b2Body_GetRotation(body));
+            setBodyTransform(tmpVec2.set(pos.x, pos.y), b2Body_GetRotation(body));
         }
 
         // TiledMap tiledMap = getInstanceOf(TiledMap.class);
@@ -146,13 +155,51 @@ public class TiledPhysicsComponent extends AbstractComponent
     }
 
     public void setPhysicsWorldRotation(float rot){
+        TiledWorld2d world = getInstanceOf(TiledWorld2d.class);
+        if (world != null && world.isDuringPhysicsStep()) {
+            world.runAfterPhysicsStep(() -> setPhysicsWorldRotation(rot));
+            return;
+        }
         this.worldRot = rot;
         if (hasBody()) {
-            b2Body_SetTransform(body, b2Body_GetPosition(body), b2MakeRot(rot));
+            setBodyTransform(b2Body_GetPosition(body), b2MakeRot(rot));
         }
         TiledObjectEntity entity = getInstanceOf(TiledObjectEntity.class);
         if(entity!=null){
             entity.setRotation(Math.toDegrees(rot));
+        }
+    }
+
+    private void setBodyTransform(b2Vec2 position, b2Rot rotation) {
+        b2Body_SetTransform(body, position, rotation);
+        reportTransform(getInstanceOf(TiledWorld2d.class), getInstanceOf(TiledEntity.class), position, rotation);
+    }
+
+    /**
+     * Consumes a Box2D movement event for this component's current body.
+     * Called by the world manager on its update thread.
+     */
+    public void reportSimulationTransform(TiledWorld2d world, TiledEntity entity, b2BodyId source, b2Transform pose) {
+        if (body != null && B2_ID_EQUALS(body, source)) {
+            reportTransform(world, entity, pose.p, pose.q);
+        }
+    }
+
+    private void reportTransform(TiledWorld2d world, TiledEntity entity, b2Vec2 position, b2Rot rotation) {
+        if (world == null || entity == null) return;
+        if (reportedX == position.x && reportedY == position.y
+                && reportedCos == rotation.c && reportedSin == rotation.s) return;
+        reportedX = position.x;
+        reportedY = position.y;
+        reportedCos = rotation.c;
+        reportedSin = rotation.s;
+        world.queuePhysicsChange(entity, body, true, false);
+    }
+
+    private void reportFixturesChanged(b2BodyId changedBody) {
+        TiledWorld2d world = getInstanceOf(TiledWorld2d.class);
+        if (world != null) {
+            world.queuePhysicsChange(getInstanceOf(TiledEntity.class), changedBody, false, true);
         }
     }
 
@@ -192,6 +239,11 @@ public class TiledPhysicsComponent extends AbstractComponent
      * @param enabled {@code true} when the entity should participate in physics
      */
     public void setCollisionEnabled(boolean enabled) {
+        TiledWorld2d world = getInstanceOf(TiledWorld2d.class);
+        if (world != null && world.isDuringPhysicsStep()) {
+            world.runAfterPhysicsStep(() -> setCollisionEnabled(enabled));
+            return;
+        }
         collisionEnabled = enabled;
         if (hasBody()) {
             if (b2Body_IsEnabled(body) != enabled) {
@@ -200,6 +252,7 @@ public class TiledPhysicsComponent extends AbstractComponent
                 } else {
                     b2Body_Disable(body);
                 }
+                reportFixturesChanged(body);
             }
         } else if (enabled) {
             refreshPhysics();
@@ -261,6 +314,7 @@ public class TiledPhysicsComponent extends AbstractComponent
             // A world/body teardown outside this component can invalidate the
             // opaque Box2D handle while leaving the Java reference non-null.
             // Drop every dependent handle before considering a rebuild.
+            reportFixturesChanged(body);
             body = null;
             bodyWorld = null;
             def = null;
@@ -326,6 +380,7 @@ public class TiledPhysicsComponent extends AbstractComponent
             if(def==null) {
                 def = Box2dPhysicsFactory.createBody(coords, tiledMap, entity);
                 this.body = b2CreateBody(phy, def.getBodyDef());
+                reportedX = Float.NaN;
             }
 
            
@@ -407,6 +462,7 @@ public class TiledPhysicsComponent extends AbstractComponent
             // }
             // this.body = body;
             clearUpdateNeeded();
+            reportFixturesChanged(body);
         }
 
         if (hasBody()) {
@@ -416,6 +472,7 @@ public class TiledPhysicsComponent extends AbstractComponent
                 } else {
                     b2Body_Disable(body);
                 }
+                reportFixturesChanged(body);
             }
             applyNetworkAuthorityBodyMode(mng, entity);
 
@@ -464,7 +521,7 @@ public class TiledPhysicsComponent extends AbstractComponent
 
                     logger.finest("Warping physics body for entity: " + entity);
                     coords.worldToPhysicsSpace(pos, tmpVec2);
-                    b2Body_SetTransform(body, tmpVec2, b2MakeRot((float) Math.toRadians(newAngle) + baseAngle));
+                    setBodyTransform(tmpVec2, b2MakeRot((float) Math.toRadians(newAngle) + baseAngle));
 
                     entityX = newX;
                     entityY = newY;
