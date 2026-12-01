@@ -80,7 +80,12 @@ class NavConcurrencyTest {
     @Test
     void anOldGoalCannotReplaceANewerRequest() {
         try (NavWorld world = floor()) {
-            NavNavigator navigator = world.view().radius(0.15f).height(1).build().navigator();
+            int[] edgeCosts = {0};
+            NavNavigator navigator = world.view().radius(0.15f).height(1)
+                .policy((mode, area, inclination, ascent, cost) -> {
+                    edgeCosts[0]++;
+                    return cost;
+                }).build().navigator();
             NavMotion motion = new NavMotion();
             motion.position.set(-1.25f, 0.5f, -0.25f);
             NavStep step = new NavStep();
@@ -88,7 +93,10 @@ class NavConcurrencyTest {
             navigator.update(motion, 0.016f, step);
             navigator.target(v(-2.25f, 0.5f, -0.25f));
             navigator.update(motion, 0.016f, step);
-            world.pump(2);
+            edgeCosts[0] = 0;
+            assertEquals(1, world.pump(1));
+            assertEquals(0, edgeCosts[0], "Superseded requests must not run a search");
+            assertEquals(1, world.pump(1));
             navigator.update(motion, 0.016f, step);
             assertEquals(NavStatus.MOVE, step.getStatus());
             assertTrue(step.getDesiredVelocity(v(0, 0, 0)).x < 0);

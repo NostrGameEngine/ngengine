@@ -464,6 +464,9 @@ public final class NavNavigator {
         NavMode mode = motion.mode;
         if (
             world.plan(() -> {
+                // A new target can supersede this request while it waits in the
+                // queue. Do not spend a frame searching for a discarded route.
+                if (world.closed || requestId != id) return;
                 NavPath route;
                 try {
                     route = world.search(snapshot, policy, start, goal, mode, speed, forward);
