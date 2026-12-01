@@ -44,8 +44,6 @@ import org.ngengine.components.Component;
 import org.ngengine.components.ComponentManager;
 import org.ngengine.components.fragments.AsyncAssetLoadingFragment;
 import org.ngengine.components.fragments.LogicFragment;
-import org.ngengine.platform.AsyncTask;
-import org.ngengine.platform.NGEPlatform;
 import org.ngengine.platform.NGEUtils;
 import org.ngengine.runner.Runner;
 import org.ngengine.store.DataStore;
@@ -103,7 +101,8 @@ public class Sound implements AudioSource, JmeCloneable, Savable {
     private Supplier<AudioRenderer> rendererProvider;
     private transient AudioMixerComponent mixer;
     private Transform worldTransform = new Transform();
-    private transient AsyncTask<AudioData> loadTask;
+    private transient boolean loading;
+    private transient boolean playAfterLoad;
     private AssetManager assetManager;
     
 
@@ -139,33 +138,22 @@ public class Sound implements AudioSource, JmeCloneable, Savable {
         }
     }
 
-    public void preload(Runner mainRunner, AsyncAssetManager assetManager){   
-        if(audioKey == null) return; // key unset
-        if(audioData != null) return; // data already loaded
-        if(loadTask!=null)  return; // data loading
-        this.loadTask = NGEPlatform.get().wrapPromise((r,j)->{
-            ((AsyncAssetManager)assetManager).loadAssetAsync(audioKey, (res,err)->{
-                if(err!=null){
-                    j.accept(err);
-                } else {
-                    r.accept((AudioData)res);
+    public void preload(Runner mainRunner, AsyncAssetManager assetManager) {
+        if (audioKey == null || audioData != null || loading) return;
+        loading = true;
+        assetManager.loadAssetAsync(audioKey, (data, error) -> mainRunner.run(() -> {
+            loading = false;
+            if (audioData == null && error == null) setAudioData(data, audioKey);
+            if (playAfterLoad) {
+                playAfterLoad = false;
+                if (audioData != null) {
+                    play();
+                } else if (error != null) {
+                    logger.log(Level.WARNING, "Could not load sound: " + audioKey, error);
                 }
-              
-            });
-        }).then(data->{
-            AudioData loadedData = (AudioData) data;
-            mainRunner.run(()->{
-                if(audioData==null){
-                    setAudioData(loadedData, audioKey);
-                }                      
-                this.loadTask = null;
-
-            });
-            return loadedData;
-        });
-        
-        
-    }  
+            }
+        }));
+    }
 
     private void load(){
         if(audioKey == null) return; // key unset
@@ -214,6 +202,18 @@ public class Sound implements AudioSource, JmeCloneable, Savable {
     }
 
     /**
+     * Reuses an in-flight preload instead of loading the same asset again.
+     * Call on the application thread. Stop or pause cancels a pending start.
+     */
+    public final void playWhenReady() {
+        if (audioData == null && loading) {
+            playAfterLoad = true;
+        } else {
+            play();
+        }
+    }
+
+    /**
      * Start playing an instance of this audio. This method can be used
      * to play the same <code>AudioNode</code> multiple times. Note
      * that changes to the parameters of this AudioNode will not affect the
@@ -230,6 +230,7 @@ public class Sound implements AudioSource, JmeCloneable, Savable {
      * Stop playing the audio that was started with {@link AudioNode#play() }.
      */
     public final void stop() {
+        playAfterLoad = false;
         getRenderer().stopSource(this);
     }
 
@@ -237,6 +238,7 @@ public class Sound implements AudioSource, JmeCloneable, Savable {
      * Pause the audio that was started with {@link AudioNode#play() }.
      */
     public final void pause() {
+        playAfterLoad = false;
         getRenderer().pauseSource(this);
     }
 
@@ -342,7 +344,7 @@ public class Sound implements AudioSource, JmeCloneable, Savable {
      * @return The {@link com.jme3.audio.AudioData.DataType} of the audio node.
      */
     public final DataType getType() {
-        if (this.audioData == null&&this.loadTask==null)
+        if (this.audioData == null && !this.loading)
             return null;
         else
             return getAudioData().getDataType();

@@ -57,9 +57,8 @@ const SHARED_EVENTS = new Set([
     "togglePointerLock"
 ]);
 
-// Keep Web Audio commands on postMessage. Context/buffer/source creation waits
-// for a response, and mixing that ordered control stream with one-way shared
-// events lets property updates overtake the object they address.
+// Keep all Web Audio commands on the same ordered postMessage transport:
+// mixing shared events and postMessage lets commands overtake object creation.
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();

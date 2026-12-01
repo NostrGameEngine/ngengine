@@ -50,13 +50,18 @@ import com.jme3.util.res.Resources;
 public class WebAudioDataUtils {
     static float[][] decodePcm(byte[] pcm, int channels, int bits, ByteOrder order,
             int sourceRate, int destinationRate) {
+        return decodePcm(pcm, pcm.length, channels, bits, order, sourceRate, destinationRate);
+    }
+
+    static float[][] decodePcm(byte[] pcm, int length, int channels, int bits, ByteOrder order,
+            int sourceRate, int destinationRate) {
         if (bits != 8 && bits != 16 && bits != 24) {
             throw new UnsupportedOperationException("Unsupported bits per sample: " + bits);
         }
         if (channels <= 0) throw new IllegalArgumentException("Channel count must be positive");
         int bytesPerSample = bits / 8;
         int bytesPerFrame = channels * bytesPerSample;
-        int sourceFrames = pcm.length / bytesPerFrame;
+        int sourceFrames = length / bytesPerFrame;
         int frames = resampledFrameCount(sourceFrames, sourceRate, destinationRate);
         float[][] result = new float[channels][frames];
         double sampleIncrement = (double) sourceRate / destinationRate;
@@ -80,9 +85,9 @@ public class WebAudioDataUtils {
         return result;
     }
 
-    private static JSArray<Float32Array> audioDataToF32(AudioData audio, byte[] pcm, ByteOrder order,
+    private static JSArray<Float32Array> audioDataToF32(AudioData audio, byte[] pcm, int length, ByteOrder order,
             int sourceRate, int destinationRate) {
-        float[][] channels = decodePcm(pcm, audio.getChannels(), audio.getBitsPerSample(), order,
+        float[][] channels = decodePcm(pcm, length, audio.getChannels(), audio.getBitsPerSample(), order,
                 sourceRate, destinationRate);
         JSArray<Float32Array> result = new JSArray<>(channels.length);
         // Cross the Wasm/JS boundary once per channel, not several times per sample.
@@ -92,19 +97,9 @@ public class WebAudioDataUtils {
         return result;
     }
 
-    private static JSArray<Float32Array> getF32Data(
-            AudioStream ab, int srcSampleRate, int destSampleRate) {
-        int bytesPerFrame = ab.getChannels() * (ab.getBitsPerSample() / 8);
-        int expectedSize = Math.max(0, (int) (ab.getDuration() * srcSampleRate) * bytesPerFrame);
-        ByteArrayOutputStream decodedPcm = new ByteArrayOutputStream(expectedSize);
-        byte chunk[] = new byte[1024];
-        int read;
-        while ((read = ab.readSamples(chunk)) > 0) {
-            decodedPcm.write(chunk, 0, read);
-        }
-        byte[] pcm = decodedPcm.toByteArray();
-        return audioDataToF32(ab, pcm, ByteOrder.nativeOrder(), srcSampleRate, destSampleRate);
-
+    static JSArray<Float32Array> getStreamChunk(AudioStream stream, byte[] pcm, int length) {
+        int rate = stream.getSampleRate();
+        return audioDataToF32(stream, pcm, length, ByteOrder.nativeOrder(), rate, rate);
     }
 
     private static JSArray<Float32Array> getF32Data(
@@ -114,7 +109,7 @@ public class WebAudioDataUtils {
         inputData.rewind();
         byte[] pcm = new byte[inputData.remaining()];
         inputData.get(pcm);
-        return audioDataToF32(ab, pcm, inputData.order(), srcSampleRate, destSampleRate);
+        return audioDataToF32(ab, pcm, pcm.length, inputData.order(), srcSampleRate, destSampleRate);
     }
 
     private static int resampledFrameCount(int sourceFrames, int sourceRate, int destinationRate) {
@@ -125,9 +120,7 @@ public class WebAudioDataUtils {
 
     public static JSArray<Float32Array> getF32Data(AudioData ab, int destSampleRate) {
         int srcSampleRate = ab.getSampleRate();
-        if (ab instanceof AudioStream) {
-            return getF32Data((AudioStream) ab, srcSampleRate, destSampleRate);
-        } else if (ab instanceof AudioBuffer) {
+        if (ab instanceof AudioBuffer) {
             return getF32Data((AudioBuffer) ab, srcSampleRate, destSampleRate);
         } else {
             throw new UnsupportedOperationException("Unsupported AudioData type: " + ab.getClass().getName());

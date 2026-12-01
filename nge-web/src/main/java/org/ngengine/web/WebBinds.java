@@ -180,8 +180,7 @@ public class WebBinds implements JSObject {
 
     @JSTopLevel
     @JSModule("./org/ngengine/web/WebBinds.js")
-    public static native void createAudioContextAsync(int sampleRate, int id, JSConsumer<JSUndefined> resolve,
-            JSConsumer<JSString> reject);
+    public static native void createAudioContext(int sampleRate, int id);
 
     @JSTopLevel
     @JSModule("./org/ngengine/web/WebBinds.js")
@@ -190,8 +189,8 @@ public class WebBinds implements JSObject {
     // Audio buffer management
     @JSTopLevel
     @JSModule("./org/ngengine/web/WebBinds.js")
-    public static native void createAudioBufferAsync(int ctxId, int id, JSArray<Float32Array> f32channelData,
-            int lengthInSamples, int sampleRate, JSConsumer<JSUndefined> resolve, JSConsumer<JSString> reject);
+    public static native void createAudioBuffer(int ctxId, int id, JSArray<Float32Array> f32channelData,
+            int lengthInSamples, int sampleRate);
 
     @JSTopLevel
     @JSModule("./org/ngengine/web/WebBinds.js")
@@ -200,8 +199,7 @@ public class WebBinds implements JSObject {
     // Audio source management
     @JSTopLevel
     @JSModule("./org/ngengine/web/WebBinds.js")
-    public static native void createAudioSourceAsync(int ctxId, int id, JSConsumer<JSUndefined> resolve,
-            JSConsumer<JSString> reject);
+    public static native void createAudioSource(int ctxId, int id, boolean streamed);
 
     @JSTopLevel
     @JSModule("./org/ngengine/web/WebBinds.js")
@@ -210,8 +208,28 @@ public class WebBinds implements JSObject {
     // Source property setters
     @JSTopLevel
     @JSModule("./org/ngengine/web/WebBinds.js")
-    public static native void setAudioBufferAsync(int ctxId, int srcId, int bufId,
-            JSConsumer<JSUndefined> resolve, JSConsumer<JSString> reject);
+    public static native void setAudioBuffer(int ctxId, int srcId, int bufId);
+
+    @JSTopLevel
+    @JSModule("./org/ngengine/web/WebBinds.js")
+    public static native void queueAudioChunk(int ctxId, int srcId, JSArray<Float32Array> channels, int sampleRate);
+
+    @JSTopLevel
+    @JSModule("./org/ngengine/web/WebBinds.js")
+    public static native void finishAudioStream(int ctxId, int srcId);
+
+    @JSFunctor
+    public interface AudioChunkEvent extends JSObject {
+        void onAudioChunkPlayed(int ctxId, int srcId, int frames);
+    }
+
+    @JSTopLevel
+    @JSModule("./org/ngengine/web/WebBinds.js")
+    public static native JSObject addAudioChunkListener(AudioChunkEvent fun);
+
+    @JSTopLevel
+    @JSModule("./org/ngengine/web/WebBinds.js")
+    public static native void removeAudioChunkListener(JSObject listener);
 
     @JSTopLevel
     @JSModule("./org/ngengine/web/WebBinds.js")
@@ -268,18 +286,11 @@ public class WebBinds implements JSObject {
     // Playback control
     @JSTopLevel
     @JSModule("./org/ngengine/web/WebBinds.js")
-    public static native void playAudioSourceAsync(int ctxId, int srcId, JSConsumer<JSUndefined> resolve,
-            JSConsumer<JSString> reject);
+    public static native void playAudioSource(int ctxId, int srcId);
 
     @JSTopLevel
     @JSModule("./org/ngengine/web/WebBinds.js")
-    public static native void pauseAudioSourceAsync(int ctxId, int srcId, JSConsumer<JSUndefined> resolve,
-            JSConsumer<JSString> reject);
-
-    @JSTopLevel
-    @JSModule("./org/ngengine/web/WebBinds.js")
-    public static native void stopAudioSourceAsync(int ctxId, int srcId, JSConsumer<JSUndefined> resolve,
-            JSConsumer<JSString> reject);
+    public static native void pauseAudioSource(int ctxId, int srcId);
 
     // Getters
     @JSTopLevel

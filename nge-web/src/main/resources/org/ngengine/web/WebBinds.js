@@ -301,33 +301,42 @@ export const removeAudioEndListener = (fun) => {
     Binds.removeEventListener("audioSourceEnded", fun);
 };
 
-export const createAudioContextAsync = (sampleRate, id, res, rej) => {
-    Binds.fireEvent("createAudioContext", sampleRate, id).then(res, e=>rej(String(e)));
+export const createAudioContext = (sampleRate, id) => {
+    Binds.notify("createAudioContext", sampleRate, id);
 };
 
 export const freeAudioContext = (id) => {
     Binds.notify("freeAudioContext", id);
 };
 
-export const createAudioBufferAsync = (ctxId, id, f32channelData, lengthInSamples, sampleRate, res, rej) => {
-    Binds.fireEvent("createAudioBuffer", ctxId, id, f32channelData, lengthInSamples, sampleRate).then(res, e=>rej(String(e)));
+export const createAudioBuffer = (ctxId, id, f32channelData, lengthInSamples, sampleRate) => {
+    Binds.notify("createAudioBuffer", ctxId, id, f32channelData, lengthInSamples, sampleRate);
 };
 
 export const freeAudioBuffer = (ctxId, bufId) => {
     Binds.notify("freeAudioBuffer", ctxId, bufId);
 };
 
-export const createAudioSourceAsync = (ctxId, id,  res, rej) => {
-    Binds.fireEvent("createAudioSource", ctxId, id).then(res, e=>rej(String(e)));
+export const createAudioSource = (ctxId, id, streamed) => {
+    Binds.notify("createAudioSource", ctxId, id, streamed);
 };
 
 export const freeAudioSource = (ctxId, srcId) => {
     Binds.notify("freeAudioSource", ctxId, srcId);
 };
 
-export const setAudioBufferAsync = (ctxId, srcId, bufId, res, rej) => {
-    Binds.fireEvent("setAudioBuffer", ctxId, srcId, bufId).then(res, e=>rej(String(e)));
+export const setAudioBuffer = (ctxId, srcId, bufId) => {
+    Binds.notify("setAudioBuffer", ctxId, srcId, bufId);
 };
+
+export const queueAudioChunk = (ctxId, srcId, channels, sampleRate) =>
+    Binds.notify("queueAudioChunk", ctxId, srcId, channels, sampleRate);
+export const finishAudioStream = (ctxId, srcId) => Binds.notify("finishAudioStream", ctxId, srcId);
+export const addAudioChunkListener = fun => {
+    Binds.addEventListener("audioChunkPlayed", fun);
+    return fun;
+};
+export const removeAudioChunkListener = fun => Binds.removeEventListener("audioChunkPlayed", fun);
 
 export const setAudioPositional = (ctxId, srcId, v) => {
     Binds.notify("setAudioPositional", ctxId, srcId, v);
@@ -385,16 +394,12 @@ export const getAudioPlaybackRateAsync = (ctxId, srcId, res, rej) => {
     Binds.fireEvent("getAudioPlaybackRate", ctxId, srcId).then(res, e=>rej(String(e)));
 };
 
-export const playAudioSourceAsync = (ctxId, srcId, res, rej) => {
-    Binds.fireEvent("playAudioSource", ctxId, srcId).then(res, e=>rej(String(e)));
+export const playAudioSource = (ctxId, srcId) => {
+    Binds.notify("playAudioSource", ctxId, srcId);
 };
 
-export const pauseAudioSourceAsync = (ctxId, srcId, res, rej) => {
-    Binds.fireEvent("pauseAudioSource", ctxId, srcId).then(res, e=>rej(String(e)));
-};
-
-export const stopAudioSourceAsync = (ctxId, srcId, res, rej) => {
-    Binds.fireEvent("stopAudioSource", ctxId, srcId).then(res, e=>rej(String(e)));
+export const pauseAudioSource = (ctxId, srcId) => {
+    Binds.notify("pauseAudioSource", ctxId, srcId);
 };
 
 export const setAudioContextListener = (

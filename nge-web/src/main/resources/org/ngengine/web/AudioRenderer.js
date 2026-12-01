@@ -25,7 +25,10 @@ function freeAudioContext(id){
     if(ctx){
         ctx.nge.convolver.disconnect();
         for(const src of Object.values(ctx.nge.sources)){
-            if(src.node){
+            if (src.stream) {
+                discardStreamNodes(src.stream);
+                src.input.disconnect();
+            } else if(src.node){
                 if (src.started) src.node.stop();
                 src.node.disconnect();
             }
@@ -58,11 +61,13 @@ function freeAudioBuffer(ctxId, bufId){
     }
 }
 
-function createAudioSource(ctxId, id){
+function createAudioSource(ctxId, id, streamed){
     const ctx = instances[ctxId];
     if(!ctx) throw new Error("Invalid context id");
     ctx.nge.sources[id] ={
-        node: ctx.createBufferSource(),
+        node: streamed ? null : ctx.createBufferSource(),
+        input: streamed ? ctx.createGain() : null,
+        stream: streamed ? { chunks: [], end: 0, finished: false } : null,
         panner: ctx.createPanner(),
         gain: ctx.createGain(),
 
@@ -92,13 +97,17 @@ function freeAudioSource(ctxId, srcId){
     if(!ctx) throw new Error("Invalid context id");
     const src = ctx.nge.sources[srcId];
     if(src){
+        delete ctx.nge.sources[srcId];
+        if (src.stream) {
+            discardStreamNodes(src.stream);
+            src.input.disconnect();
+        }
         if(src.node && src.started){
             src.node.stop();
         }
         if(src.node) src.node.disconnect();
         if(src.panner) src.panner.disconnect();
         if(src.gain) src.gain.disconnect();
-        delete ctx.nge.sources[srcId];
     }
 }
 
@@ -111,11 +120,12 @@ function applyProperties(ctxId, srcId){
     if(!src) throw new Error("Invalid source id");
     
     if(src.reconnectionNeeded){
+        const input = src.input || src.node;
         if(src.positional){
-            src.node.disconnect();
+            input.disconnect();
             src.panner.disconnect();
             src.gain.disconnect();
-            src.node.connect(src.panner);
+            input.connect(src.panner);
             src.panner.connect(src.gain);
             if(!ctx.nge.env){
                 src.gain.connect(ctx.destination);
@@ -123,10 +133,10 @@ function applyProperties(ctxId, srcId){
                 src.gain.connect(ctx.nge.convolver);
             }
         } else {
-            src.node.disconnect();
+            input.disconnect();
             src.panner.disconnect();
             src.gain.disconnect();
-            src.node.connect(src.gain);
+            input.connect(src.gain);
             if(!ctx.nge.env){
                 src.gain.connect(ctx.destination);
             } else {
@@ -144,6 +154,8 @@ function applyProperties(ctxId, srcId){
     src.panner.coneInnerAngle = src.coneInnerAngle;
     src.panner.coneOuterAngle = src.coneOuterAngle;
     src.panner.coneOuterGain = src.coneOuterGain;
+    src.gain.gain.value = src.volume;
+    if (src.stream) return;
 
     if(src.duration){
         src.node.loop = src.loop;
@@ -153,13 +165,89 @@ function applyProperties(ctxId, srcId){
         src.node.loop = false;
     }
     src.node.playbackRate.value = src.pitch;
-    src.gain.gain.value = src.volume;   
 
     if(src.node.buffer !== src.buffer){
         src.node.buffer = src.buffer;
     }
 }
 
+function discardStreamNodes(stream) {
+    for (const chunk of stream.chunks) {
+        const node = chunk.node;
+        if (!node) continue;
+        chunk.node = null;
+        node.stop();
+        node.disconnect();
+    }
+    stream.end = 0;
+}
+
+function drainStream(ctxId, srcId, src) {
+    const stream = src.stream;
+    if (stream.finished && stream.chunks.length === 0 && src.started) {
+        src.started = false;
+        Binds.notify("audioSourceEnded", ctxId, srcId);
+    }
+}
+
+function scheduleStream(ctxId, srcId, ctx, src) {
+    const stream = src.stream;
+    if (!src.started) return;
+    // Prime the stream with two blocks. Keep scheduling on the AudioContext clock
+    // so frame jitter below the buffer duration does not become an audible gap.
+    if (!stream.end && !stream.finished && stream.chunks.length < 2) return;
+    for (const chunk of stream.chunks) {
+        if (chunk.node) continue;
+        const node = ctx.createBufferSource();
+        chunk.start = stream.end > ctx.currentTime ? stream.end : ctx.currentTime + 0.015;
+        chunk.node = node;
+        node.buffer = chunk.buffer;
+        node.playbackRate.value = src.pitch;
+        node.connect(src.input);
+        stream.end = chunk.start + (chunk.buffer.duration - chunk.offset) / src.pitch;
+        node.addEventListener("ended", () => {
+            if (chunk.node !== node || ctx.nge.sources[srcId] !== src) return;
+            node.disconnect();
+            stream.chunks.splice(stream.chunks.indexOf(chunk), 1);
+            if (!stream.chunks.length) stream.end = 0;
+            Binds.notify("audioChunkPlayed", ctxId, srcId, chunk.buffer.length);
+            drainStream(ctxId, srcId, src);
+        }, { once: true });
+        node.start(chunk.start, chunk.offset);
+    }
+    drainStream(ctxId, srcId, src);
+}
+
+function suspendStream(ctxId, srcId, ctx, src) {
+    const stream = src.stream;
+    for (const chunk of stream.chunks) {
+        if (chunk.node) chunk.offset += Math.max(0, ctx.currentTime - chunk.start) * src.pitch;
+    }
+    discardStreamNodes(stream);
+    stream.chunks = stream.chunks.filter(chunk => {
+        if (chunk.offset < chunk.buffer.duration) return true;
+        Binds.notify("audioChunkPlayed", ctxId, srcId, chunk.buffer.length);
+        return false;
+    });
+}
+
+function queueAudioChunk(ctxId, srcId, channels, sampleRate) {
+    const ctx = instances[ctxId];
+    const src = ctx?.nge.sources[srcId];
+    if (!src?.stream) return;
+    const buffer = ctx.createBuffer(channels.length, channels[0].length, sampleRate);
+    channels.forEach((channel, i) => buffer.copyToChannel(channel, i, 0));
+    src.stream.chunks.push({ buffer, offset: 0, node: null });
+    scheduleStream(ctxId, srcId, ctx, src);
+}
+
+function finishAudioStream(ctxId, srcId) {
+    const ctx = instances[ctxId];
+    const src = ctx?.nge.sources[srcId];
+    if (!src?.stream) return;
+    src.stream.finished = true;
+    scheduleStream(ctxId, srcId, ctx, src);
+}
 
 
 function playAudioSource(ctxId, srcId){
@@ -168,6 +256,11 @@ function playAudioSource(ctxId, srcId){
     const src = ctx.nge.sources[srcId];
     if(!src) throw new Error("Invalid source id");   
     applyProperties(ctxId, srcId);
+    if (src.stream) {
+        src.started = true;
+        scheduleStream(ctxId, srcId, ctx, src);
+        return;
+    }
     src.startTime = ctx.currentTime;
     src.node.start(0, src.pausedAt);
     src.started = true;
@@ -177,21 +270,8 @@ function playAudioSource(ctxId, srcId){
         if (instances[ctxId] !== ctx || ctx.nge.sources[srcId] !== src
                 || src.node !== playingNode) return;
         src.started = false;
-        Binds.fireEvent("audioSourceEnded", ctxId, srcId);
+        Binds.notify("audioSourceEnded", ctxId, srcId);
     }, { once: true });
-}
-
-function stopAudioSource(ctxId, srcId){ 
-    const ctx = instances[ctxId];
-    if(!ctx) throw new Error("Invalid context id");
-    const src = ctx.nge.sources[srcId];
-    if(!src) throw new Error("Invalid source id");
-    src.pausedAt = 0;
-    if(src.started) src.node.stop(0);
-    src.node.disconnect();
-    src.node = ctx.createBufferSource(); 
-    src.started = false;
-    src.reconnectionNeeded = true;
 }
 
 function pauseAudioSource(ctxId, srcId){
@@ -199,6 +279,11 @@ function pauseAudioSource(ctxId, srcId){
     if(!ctx) throw new Error("Invalid context id");
     const src = ctx.nge.sources[srcId];
     if(!src) throw new Error("Invalid source id");
+    if (src.stream) {
+        src.started = false;
+        suspendStream(ctxId, srcId, ctx, src);
+        return;
+    }
     src.pausedAt = ctx.currentTime - src.startTime;
     if(src.started) src.node.stop(0);
     src.node.disconnect();
@@ -336,6 +421,12 @@ function setAudioPitch(ctxId, srcId, v){
     if(!ctx) throw new Error("Invalid context id");
     const src = ctx.nge.sources[srcId];
     if(!src) throw new Error("Invalid source id");
+    if (src.stream && src.pitch !== v) {
+        suspendStream(ctxId, srcId, ctx, src);
+        src.pitch = v;
+        scheduleStream(ctxId, srcId, ctx, src);
+        return;
+    }
     src.pitch = v;
     applyProperties(ctxId, srcId);
 }
@@ -389,6 +480,15 @@ function setAudioContextListener(
 }
 
 function bind(){
+    // Auto-started games may not have a user gesture until after audio initializes.
+    const resumeAudio = event => {
+        if (!event.isTrusted) return;
+        for (const context of Object.values(instances)) {
+            if (context.state === 'suspended') context.resume().catch(() => {});
+        }
+    };
+    window.addEventListener('click', resumeAudio, true);
+    window.addEventListener('keydown', resumeAudio, true);
     Binds.addEventListener("createAudioContext", (sampleRate, id) => {
         createAudioContext(sampleRate, id);
          
@@ -407,8 +507,8 @@ function bind(){
         freeAudioBuffer(ctxId, bufId);
     });
 
-    Binds.addEventListener("createAudioSource", (ctxId, id) => {
-        createAudioSource(ctxId, id);          
+    Binds.addEventListener("createAudioSource", (ctxId, id, streamed) => {
+        createAudioSource(ctxId, id, streamed);
     });
 
     Binds.addEventListener("freeAudioSource", (ctxId, srcId) => {
@@ -483,9 +583,8 @@ function bind(){
         pauseAudioSource(ctxId, srcId);
     });
 
-    Binds.addEventListener("stopAudioSource", (ctxId, srcId) => {
-        stopAudioSource(ctxId, srcId);
-    });
+    Binds.addEventListener("queueAudioChunk", queueAudioChunk);
+    Binds.addEventListener("finishAudioStream", finishAudioStream);
 
     Binds.addEventListener("setAudioContextListener", (
         ctxId,

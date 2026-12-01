@@ -48,6 +48,14 @@ class WebAudioPcmTest {
     }
 
     @Test
+    void reusableStreamBlockIgnoresBytesBeyondTheLastCompleteFrame() {
+        byte[] pcm = {0, 0, -1, 127, 42, 42, 42, 42};
+        float[][] data = WebAudioDataUtils.decodePcm(pcm, 5, 2, 16, ByteOrder.LITTLE_ENDIAN, 44100, 44100);
+        assertArrayEquals(new float[] {0f}, data[0]);
+        assertArrayEquals(new float[] {1f}, data[1]);
+    }
+
+    @Test
     void rejectsUnsupportedFormats() {
         assertThrows(UnsupportedOperationException.class, () -> WebAudioDataUtils.decodePcm(
                 new byte[4], 1, 32, ByteOrder.LITTLE_ENDIAN, 48000, 48000));

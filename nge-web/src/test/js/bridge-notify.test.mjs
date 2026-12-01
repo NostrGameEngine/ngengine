@@ -36,23 +36,21 @@ test('native frame mode suppresses only that worker and notifications allocate n
     assert.equal(b.messages.length, 3);
 });
 
-test('worker audio notifications keep message order and native mode is announced only on change', async () => {
+test('worker audio notifications keep message order and native mode is announced only on change', () => {
     class WorkerGlobalScope {}
     const self = new WorkerGlobalScope();
     const sent = [];
-    let receive, timers = 0;
+    let timers = 0;
     self.postMessage = message => sent.push(message);
-    self.addEventListener = (name, listener) => { receive = listener; };
+    self.addEventListener = () => {};
     const context = vm.createContext({ console, ArrayBuffer, MessagePort, WorkerGlobalScope, self,
         setTimeout() { return ++timers; }, clearTimeout() {} });
     vm.runInContext(source, context);
-    const created = context.hub.fireEvent('createAudioSource', 1, 2);
+    context.hub.notify('createAudioSource', 1, 2, true);
     for (let i = 0; i < 1000; i++) context.hub.notify('setAudioVolume', 1, 2, i / 1000);
     assert.equal(sent[0].event, 'createAudioSource');
-    assert.ok(sent.slice(1).every(message => message.id === undefined));
-    assert.equal(timers, 1);
-    receive({ data: { type: 'response', id: sent[0].id, result: true } });
-    assert.equal(await created, true);
+    assert.ok(sent.every(message => message.id === undefined));
+    assert.equal(timers, 0);
     context.hub.setNativeFrameWait(true);
     context.hub.setNativeFrameWait(true);
     context.hub.setNativeFrameWait(false);

@@ -200,7 +200,7 @@ public class RandomBackgroundMusicComponent extends AbstractAudioComponent {
             selectedSound.setVolume(0.1f);
             selectedSound.setAudioCategory(AudioCategory.MUSIC);
             selectedSound.setPositional(false);
-            selectedSound.play();
+            selectedSound.playWhenReady();
         }
        
 

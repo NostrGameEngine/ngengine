@@ -40,7 +40,6 @@ import java.util.Set;
 import java.util.Map.Entry;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.logging.Logger;
 
 import org.ngengine.web.WebBinds;
 import org.ngengine.web.WebBindsAsync;
@@ -63,8 +62,9 @@ import com.jme3.math.Quaternion;
 import com.jme3.util.NativeObject;
 
 public class WebAudioRenderer implements AudioRenderer {
-    private Logger logger = Logger.getLogger(WebAudioRenderer.class.getName());
     private static final int SAMPLE_RATE = 44100;
+    private static final int STREAM_CHUNKS = 6;
+    private static final int CHUNKS_PER_SECOND = 16;
 
     private AtomicInteger idCounter = new AtomicInteger(1);
     private Map<Integer, AudioSource> audioSourceIdMap = new HashMap<>();
@@ -73,6 +73,8 @@ public class WebAudioRenderer implements AudioRenderer {
     private Map<Integer, Runnable> freeMap = new ConcurrentHashMap<>();
     private int ctxId = NativeObject.INVALID_ID;
     private JSObject audioEndListener;
+    private JSObject audioChunkListener;
+    private final Map<Integer, StreamPlayback> streams = new HashMap<>();
     private boolean disposed;
     private Listener listener;
     private boolean listenerDirty;
@@ -82,10 +84,33 @@ public class WebAudioRenderer implements AudioRenderer {
     private final Vector3f listenerDirection = new Vector3f();
     private final Vector3f listenerUp = new Vector3f();
 
+    private static final class StreamPlayback {
+        final AudioStream data;
+        final int frameBytes;
+        final byte[] pcm;
+        int pending;
+        int bytes;
+        long playedFrames;
+        boolean finished;
+
+        StreamPlayback(AudioStream data) {
+            this.data = data;
+            frameBytes = data.getChannels() * (data.getBitsPerSample() / 8);
+            pcm = new byte[Math.max(1, data.getSampleRate() / CHUNKS_PER_SECOND) * frameBytes];
+        }
+    }
+
     @Override
     public void initialize() {
         if (audioEndListener != null) return;
         disposed = false;
+        audioChunkListener = WebBinds.addAudioChunkListener((context, channel, frames) -> {
+            if (disposed || context != ctxId) return;
+            StreamPlayback stream = streams.get(channel);
+            if (stream == null) return;
+            stream.pending--;
+            stream.playedFrames += frames;
+        });
         audioEndListener = WebBinds.addAudioEndListener((ctxId,srcId)->{
             // End events may already be queued when the renderer is disposed.
             if(disposed || ctxId != this.ctxId) return;
@@ -115,7 +140,7 @@ public class WebAudioRenderer implements AudioRenderer {
     private int getContextId(){
         if(ctxId != NativeObject.INVALID_ID) return ctxId;
         int id = getNextId();
-        WebBindsAsync.createAudioContext(SAMPLE_RATE,id);
+        WebBinds.createAudioContext(SAMPLE_RATE,id);
         ctxId = id;
         return ctxId;
     }
@@ -139,7 +164,7 @@ public class WebAudioRenderer implements AudioRenderer {
             otherIds.add(id);
             JSArray<Float32Array> f32 = WebAudioDataUtils.getF32Data(data,  SAMPLE_RATE);
             int frameCount = f32.getLength() == 0 ? 0 : f32.get(0).getLength();
-            WebBindsAsync.createAudioBuffer(
+            WebBinds.createAudioBuffer(
                     getContextId(), id, f32, frameCount, SAMPLE_RATE);
             final int fid = id;
             freeMap.put(id, ()->{
@@ -154,10 +179,12 @@ public class WebAudioRenderer implements AudioRenderer {
     private int getAudioSourceChannel(AudioSource src,int channel){
         if(channel==-1){
             channel = getNextId();
-            WebBindsAsync.createAudioSource(getContextId(), channel);
+            WebBinds.createAudioSource(getContextId(), channel, src.getAudioData() instanceof AudioStream);
             audioSourceIdMap.put(channel, src);
             final int fid = channel;
             freeMap.put(channel, ()->{
+                StreamPlayback playback = streams.remove(fid);
+                if (playback != null && !playback.data.isSeekable()) playback.data.close();
                 WebBinds.freeAudioSource(getContextId(), fid);
                 audioSourceIdMap.remove(fid);
             });
@@ -168,6 +195,7 @@ public class WebAudioRenderer implements AudioRenderer {
     @Override
     public void updateSourceParam(AudioSource src, AudioParam param) {
         int srcId = src.getChannel();
+        if (srcId == -1) return;
         updateSourceParam(src, param, srcId);
     }
 
@@ -293,23 +321,40 @@ public class WebAudioRenderer implements AudioRenderer {
 
     @Override
     public void playSourceInstance(AudioSource src) {
+        if (src.getAudioData() instanceof AudioStream) {
+            throw new IllegalStateException("Cannot play a streamed source as an instance");
+        }
         int bufferId = getAudioData(src.getAudioData());
         int sourceId = getAudioSourceChannel(src, -1);
         initPlayback(src, sourceId);
-        WebBindsAsync.setAudioBuffer(getContextId(), sourceId, bufferId);
-        WebBindsAsync.playAudioSource(getContextId(), sourceId);
+        WebBinds.setAudioBuffer(getContextId(), sourceId, bufferId);
+        WebBinds.playAudioSource(getContextId(), sourceId);
     }
 
     @Override
     public void playSource(AudioSource src) {
-        if (src.getStatus() == AudioSource.Status.Playing) return;        
-        int bufferId = getAudioData(src.getAudioData());
-        int sourceId = getAudioSourceChannel(src, src.getChannel());
-        src.setChannel(sourceId);
+        if (src.getStatus() == AudioSource.Status.Playing) return;
+        AudioData data = src.getAudioData();
+        boolean streamed = data instanceof AudioStream;
+        int bufferId = streamed ? NativeObject.INVALID_ID : getAudioData(data);
+        int sourceId = src.getChannel();
+        if (sourceId == -1) {
+            sourceId = getAudioSourceChannel(src, -1);
+            src.setChannel(sourceId);
+        }
         initPlayback(src, sourceId);
         src.setStatus(AudioSource.Status.Playing);
-        WebBindsAsync.setAudioBuffer(getContextId(), sourceId, bufferId);
-        WebBindsAsync.playAudioSource(getContextId(), sourceId);
+        if (streamed) {
+            if (!streams.containsKey(sourceId)) {
+                AudioStream stream = (AudioStream) data;
+                if (!stream.isUpdateNeeded() && stream.isSeekable()) stream.setTime(0);
+                stream.clearUpdateNeeded();
+                streams.put(sourceId, new StreamPlayback(stream));
+            }
+        } else {
+            WebBinds.setAudioBuffer(getContextId(), sourceId, bufferId);
+        }
+        WebBinds.playAudioSource(getContextId(), sourceId);
     }
 
     @Override
@@ -317,7 +362,7 @@ public class WebAudioRenderer implements AudioRenderer {
         if (src.getStatus() == AudioSource.Status.Paused) return;
         if (src.getChannel() == -1) return;
         src.setStatus(AudioSource.Status.Paused);
-        WebBindsAsync.pauseAudioSource(getContextId(), src.getChannel());
+        WebBinds.pauseAudioSource(getContextId(), src.getChannel());
     }
 
     @Override
@@ -327,18 +372,8 @@ public class WebAudioRenderer implements AudioRenderer {
         src.setStatus(AudioSource.Status.Stopped);
         int channel = src.getChannel();
         src.setChannel(-1);
-        WebBindsAsync.stopAudioSource(getContextId(), channel);
         Runnable free = freeMap.remove(channel);
         if (free != null) free.run();
-        if (src.getAudioData() instanceof AudioStream) {
-            AudioStream stream = (AudioStream) src.getAudioData();
-            if (stream.isSeekable()) {
-                stream.setTime(0);
-            } else {
-                stream.close();
-            }
-        }
-
     }
 
     @Override
@@ -364,7 +399,34 @@ public class WebAudioRenderer implements AudioRenderer {
 
     @Override
     public void update(float tpf) {
-        if (disposed || !listenerDirty || listener == null) return;
+        if (disposed) return;
+        for (Entry<Integer, StreamPlayback> entry : streams.entrySet()) {
+            int channel = entry.getKey();
+            AudioSource src = audioSourceIdMap.get(channel);
+            StreamPlayback stream = entry.getValue();
+            if (src.getStatus() != Status.Playing || stream.finished || stream.pending >= STREAM_CHUNKS) continue;
+
+            AudioStream data = stream.data;
+            boolean loop = src.isLooping() && data.isSeekable();
+            boolean rewound = data.isEOF() && loop;
+            if (rewound) data.setTime(0);
+            int read = data.readSamples(stream.pcm, stream.bytes, stream.pcm.length - stream.bytes);
+            if (read > 0) stream.bytes += read;
+            int size = stream.bytes - stream.bytes % stream.frameBytes;
+            if (size > 0) {
+                stream.pending++;
+                WebBinds.queueAudioChunk(ctxId, channel,
+                        WebAudioDataUtils.getStreamChunk(data, stream.pcm, size), data.getSampleRate());
+                stream.bytes -= size;
+                System.arraycopy(stream.pcm, size, stream.pcm, 0, stream.bytes);
+            } else if (read < 0 && (!loop || rewound)) {
+                stream.finished = true;
+                WebBinds.finishAudioStream(ctxId, channel);
+            }
+            // Decode at most one short PCM block per frame, even when starting a new track.
+            break;
+        }
+        if (!listenerDirty || listener == null) return;
         listenerDirty = false;
         Vector3f position = listener.getLocation();
         Quaternion rotation = listener.getRotation();
@@ -399,10 +461,14 @@ public class WebAudioRenderer implements AudioRenderer {
 
     @Override
     public float getSourcePlaybackTime(AudioSource src) {
+        if (src.getChannel() == -1) return 0;
         double duration = 0;
         if (src.getAudioData() instanceof AudioStream) {
-            AudioStream stream = (AudioStream) src.getAudioData();
-            duration = stream.getDuration();
+            StreamPlayback stream = streams.get(src.getChannel());
+            if (stream == null) return 0;
+            float time = (float) stream.playedFrames / stream.data.getSampleRate();
+            float length = stream.data.getDuration();
+            return src.isLooping() && length > 0 ? time % length : time;
         } else if (src.getAudioData() instanceof com.jme3.audio.AudioBuffer) {
             com.jme3.audio.AudioBuffer buffer = (com.jme3.audio.AudioBuffer) src.getAudioData();
             duration = buffer.getDuration();
@@ -434,6 +500,10 @@ public class WebAudioRenderer implements AudioRenderer {
         if (audioEndListener != null) {
             WebBinds.removeAudioEndListener(audioEndListener);
             audioEndListener = null;
+        }
+        if (audioChunkListener != null) {
+            WebBinds.removeAudioChunkListener(audioChunkListener);
+            audioChunkListener = null;
         }
         Runnable[] cleanupActions = freeMap.values().toArray(new Runnable[0]);
         freeMap.clear();
