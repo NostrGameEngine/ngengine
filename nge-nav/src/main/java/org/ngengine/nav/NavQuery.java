@@ -68,6 +68,10 @@ final class NavQuery {
     private boolean usableLinks;
     private boolean wideSteps, exhaustedWideSteps;
     private int expandedNodes;
+    private long searchBegin;
+    private int nearestReachable;
+    private float nearestDistance;
+    private float maximumStepLength;
     private int stepX, stepY, stepZ;
     private long[] linkDestinations = new long[0];
     private byte[] linkArcs = new byte[0];
@@ -306,17 +310,27 @@ final class NavQuery {
         Vector3f forward,
         boolean closest
     ) {
-        expandedNodes = 0;
-        NavPath ordinary = search(snapshot, view, start, target, startMode, velocity, forward, closest, false);
-        // Clearance gaps need wider step edges, but ordinary routes already have continuous
-        // support. Preserve those routes instead of introducing shortcuts across their lips.
-        if (view.extendedSteps && view.allows(NavMode.WALK) && view.stepHeight > 0 && !view.planeSupport
-                && (ordinary.getReason() == NavReason.NO_PATH || ordinary.getReason() == NavReason.WAITING_FOR_DATA))
-            return search(snapshot, view, start, target, startMode, velocity, forward, closest, true);
-        return ordinary;
+        NavPath result = beginSearch(snapshot, view, start, target, startMode, velocity, forward, closest);
+        if (result == null) result = advanceSearch(target, velocity, closest, 0L);
+        if (!shouldTryWideSteps(result)) return result;
+        result = beginPass(snapshot, view, start, target, startMode, velocity, forward, closest, true);
+        return result != null ? result : advanceSearch(target, velocity, closest, 0L);
     }
 
-    private NavPath search(NavSnapshot snapshot, NavView view, Vector3f start, Vector3f target,
+    NavPath beginSearch(NavSnapshot snapshot, NavView view, Vector3f start, Vector3f target,
+            NavMode startMode, Vector3f velocity, Vector3f forward, boolean closest) {
+        expandedNodes = 0;
+        return beginPass(snapshot, view, start, target, startMode, velocity, forward, closest, false);
+    }
+
+    boolean shouldTryWideSteps(NavPath path) {
+        // Clearance gaps need wider step edges, but ordinary routes already have continuous
+        // support. Preserve those routes instead of introducing shortcuts across their lips.
+        return !wideSteps && view.extendedSteps && view.allows(NavMode.WALK) && view.stepHeight > 0 && !view.planeSupport
+                && (path.getReason() == NavReason.NO_PATH || path.getReason() == NavReason.WAITING_FOR_DATA);
+    }
+
+    NavPath beginPass(NavSnapshot snapshot, NavView view, Vector3f start, Vector3f target,
             NavMode startMode, Vector3f velocity, Vector3f forward, boolean closest, boolean extendedSteps) {
         wideSteps = extendedSteps;
         bind(snapshot, view);
@@ -377,7 +391,7 @@ final class NavQuery {
         if (goal != 0) pose(goal, goalPoint, nearNormal); else goalPoint.set(target);
         float stepSpan = 2 * view.radius + view.supportMargin + settings.cellSize * .5f;
         float stepRise = view.stepHeight + settings.cellSize * .5f;
-        float maximumStepLength = FastMath.sqrt(stepSpan * stepSpan + stepRise * stepRise);
+        maximumStepLength = FastMath.sqrt(stepSpan * stepSpan + stepRise * stepRise);
         float upX = Math.abs(view.up.dot(settings.axisX)), upY = Math.abs(view.up.dot(settings.axisY)), upZ = Math.abs(view.up.dot(settings.axisZ));
         stepX = Math.max(1, (int) Math.ceil((stepSpan * FastMath.sqrt(Math.max(0, 1 - upX * upX)) + stepRise * upX) / settings.cellSize));
         stepY = Math.max(1, (int) Math.ceil((stepSpan * FastMath.sqrt(Math.max(0, 1 - upY * upY)) + stepRise * upY) / settings.cellSize));
@@ -388,10 +402,19 @@ final class NavQuery {
         exhausted = missing = false;
         current = -1;
         add(begin, 0, 0, -1, 0);
-        int nearestReachable = -1;
-        float nearestDistance = Float.POSITIVE_INFINITY;
+        searchBegin = begin;
+        nearestReachable = -1;
+        nearestDistance = Float.POSITIVE_INFINITY;
+        return null;
+    }
+
+    /** Returns null while the search is incomplete; zero deadline runs it to completion. */
+    NavPath advanceSearch(Vector3f target, Vector3f velocity, boolean closest, long deadlineNanos) {
+        int firstExpansion = expandedNodes;
         while (heapSize > 0) {
             if (Thread.currentThread().isInterrupted()) throw new java.util.concurrent.CancellationException("Navigation query interrupted");
+            if (deadlineNanos != 0 && expandedNodes != firstExpansion
+                    && (expandedNodes - firstExpansion >= 32 || System.nanoTime() - deadlineNanos >= 0)) return null;
             if (exhausted || expandedNodes++ >= settings.maxSearchNodes) return failure(NavReason.BUDGET_EXCEEDED);
             current = pop();
             if (refs[current] == goal) return result(NavReason.NONE);
@@ -553,7 +576,7 @@ final class NavQuery {
         }
         NavReason failed = exhausted ? NavReason.BUDGET_EXCEEDED : missing ? NavReason.WAITING_FOR_DATA : NavReason.NO_PATH;
         if (failed == NavReason.NO_PATH && view.policy == null && view.kinematics == null) {
-            exhaustedBegin = begin; exhaustedWideSteps = wideSteps;
+            exhaustedBegin = searchBegin; exhaustedWideSteps = wideSteps;
         }
         if (closest && nearestReachable >= 0 && !exhausted) { current = nearestReachable; return result(failed); }
         return failure(failed);

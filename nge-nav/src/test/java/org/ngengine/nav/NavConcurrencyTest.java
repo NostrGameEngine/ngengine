@@ -104,6 +104,33 @@ class NavConcurrencyTest {
     }
 
     @Test
+    void cooperativePlanningResumesAndCanDiscardAPartlyExploredRoute() {
+        NavSettings settings = NavSettings.builder().cellSize(0.5f).chunkSize(4).build();
+        try (NavWorld world = NavWorld.manual(settings, 1)) {
+            world.layer("terrain").add(NavGeometry.box(v(-3, -1, -3), v(3, 0, 3)));
+            finish(world);
+            NavNavigator navigator = world.view().radius(0.15f).height(1).build().navigator();
+            NavMotion motion = new NavMotion();
+            motion.position.set(-.25f, .5f, -.25f);
+            NavStep step = new NavStep();
+            navigator.target(v(2.25f, .5f, -.25f));
+            assertEquals(NavReason.PATH_PENDING, navigator.update(motion, .016f, step).getReason());
+            assertEquals(1, world.pump(1));
+            assertEquals(NavReason.PATH_PENDING, navigator.update(motion, .016f, step).getReason());
+            navigator.target(v(-2.25f, .5f, -.25f));
+            assertEquals(NavReason.PATH_PENDING, navigator.update(motion, .016f, step).getReason());
+            int slices = 0;
+            while (step.getReason() == NavReason.PATH_PENDING && slices++ < 250) {
+                world.pump(1);
+                navigator.update(motion, .016f, step);
+            }
+            assertTrue(slices > 2);
+            assertEquals(NavStatus.MOVE, step.getStatus(), step.getReason().toString());
+            assertTrue(step.getDesiredVelocity(v(0, 0, 0)).x < 0);
+        }
+    }
+
+    @Test
     void changingGeometryDuringABlockedBuildRejectsItsOldResult() throws Exception {
         CountDownLatch entered = new CountDownLatch(1), release = new CountDownLatch(1);
         Executor blocked = task -> {

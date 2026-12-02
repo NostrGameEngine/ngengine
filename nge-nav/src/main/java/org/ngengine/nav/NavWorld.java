@@ -49,6 +49,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BooleanSupplier;
 
 /**
  * Shared geometry and published pages. Mutation belongs to the scene/physics owner;
@@ -67,6 +68,9 @@ public final class NavWorld implements AutoCloseable {
     private final ExecutorService ownedPlanning;
     private final ConcurrentLinkedQueue<Runnable> generationQueue;
     private final ConcurrentLinkedQueue<Runnable> planningQueue;
+    private final long planningSliceNanos;
+    private Runnable planningContinuation;
+    private NavQuery cooperativeQuery;
     private final AtomicInteger planningCount = new AtomicInteger();
     private final Map<String, NavLayer> layers = new LinkedHashMap<>();
     private final Map<NavChunkKey, NavChunk> pages = new HashMap<>();
@@ -83,11 +87,11 @@ public final class NavWorld implements AutoCloseable {
     private long epoch;
 
     public NavWorld(NavSettings settings) {
-        this(settings, false, null, null);
+        this(settings, false, null, null, 0);
     }
 
     public NavWorld(NavSettings settings, Executor generationExecutor, Executor planningExecutor) {
-        this(settings, false, requireExecutor(generationExecutor), requireExecutor(planningExecutor));
+        this(settings, false, requireExecutor(generationExecutor), requireExecutor(planningExecutor), 0);
     }
 
     private static Executor requireExecutor(Executor executor) {
@@ -96,12 +100,24 @@ public final class NavWorld implements AutoCloseable {
     }
 
     public static NavWorld manual(NavSettings settings) {
-        return new NavWorld(settings, true, null, null);
+        return manual(settings, 0);
     }
 
-    private NavWorld(NavSettings settings, boolean manual, Executor generation, Executor planning) {
+    /**
+     * Creates a caller-pumped world. A positive planning slice lets a queued
+     * route continue on the next pump without discarding the explored nodes.
+     * The deadline is checked between node expansions; zero keeps whole jobs.
+     */
+    public static NavWorld manual(NavSettings settings, long planningSliceNanos) {
+        if (planningSliceNanos < 0) throw new IllegalArgumentException("Negative planning time budget");
+        return new NavWorld(settings, true, null, null, planningSliceNanos);
+    }
+
+    private NavWorld(NavSettings settings, boolean manual, Executor generation, Executor planning,
+            long planningSliceNanos) {
         if (settings == null) throw new NullPointerException("settings");
         this.settings = settings;
+        this.planningSliceNanos = planningSliceNanos;
         queries = ThreadLocal.withInitial(() -> new NavQuery(settings));
         int width = settings.chunkSize + 2;
         int depth = settings.planar ? 3 : width;
@@ -280,7 +296,9 @@ public final class NavWorld implements AutoCloseable {
         if (maxJobs < 0) throw new IllegalArgumentException("Negative job budget");
         int completed = 0;
         while (completed < maxJobs) {
-            Runnable task = planningQueue.poll();
+            Runnable task = planningContinuation;
+            planningContinuation = null;
+            if (task == null) task = planningQueue.poll();
             if (task == null) task = generationQueue.poll();
             if (task == null) break;
             task.run();
@@ -399,19 +417,24 @@ public final class NavWorld implements AutoCloseable {
         return !closed && planningCount.get() < settings.maxPendingJobs;
     }
 
-    boolean plan(Runnable task) {
-        if (closed || planningCount.incrementAndGet() > settings.maxPendingJobs) {
-            if (!closed) planningCount.decrementAndGet();
+    boolean plan(BooleanSupplier task) {
+        if (closed) return false;
+        if (planningCount.incrementAndGet() > settings.maxPendingJobs) {
+            planningCount.decrementAndGet();
             return false;
         }
-        Runnable wrapped = () -> {
-            try {
-                if (!closed) task.run();
-            } finally {
-                planningCount.decrementAndGet();
+        planningQueue.offer(new Runnable() {
+            @Override
+            public void run() {
+                boolean done = true;
+                try {
+                    if (!closed) done = task.getAsBoolean();
+                    if (!done) planningContinuation = this;
+                } finally {
+                    if (done) planningCount.decrementAndGet();
+                }
             }
-        };
-        planningQueue.offer(wrapped);
+        });
         return true;
     }
 
@@ -451,6 +474,28 @@ public final class NavWorld implements AutoCloseable {
         } finally {
             query.bind(null, null);
         }
+    }
+
+    boolean hasPlanningSlices() {
+        return planningSliceNanos > 0;
+    }
+
+    NavPath searchSlice(NavSnapshot snapshot, NavView view, Vector3f start, Vector3f target,
+            NavMode mode, Vector3f velocity, Vector3f forward, boolean firstSlice) {
+        if (cooperativeQuery == null) cooperativeQuery = new NavQuery(settings);
+        NavQuery query = cooperativeQuery;
+        long deadline = System.nanoTime() + planningSliceNanos;
+        NavPath route = firstSlice ? query.beginSearch(snapshot, view, start, target, mode, velocity, forward, false) : null;
+        if (route == null) route = query.advanceSearch(target, velocity, false, deadline);
+        if (route != null && query.shouldTryWideSteps(route)) {
+            route = query.beginPass(snapshot, view, start, target, mode, velocity, forward, false, true);
+        }
+        if (route != null) releasePlanningSlice();
+        return route;
+    }
+
+    void releasePlanningSlice() {
+        if (cooperativeQuery != null) cooperativeQuery.bind(null, null);
     }
 
     synchronized NavSource add(NavLayer layer, NavGeometry geometry) {
@@ -715,6 +760,8 @@ public final class NavWorld implements AutoCloseable {
         if (ownedPlanning != null) ownedPlanning.shutdownNow();
         generationQueue.clear();
         planningQueue.clear();
+        planningContinuation = null;
+        cooperativeQuery = null;
         for (NavLayer layer : layers.values()) {
             layer.attached = false;
             for (NavSource source : layer.sources) source.removed = true;

@@ -36,6 +36,7 @@ import com.jme3.math.FastMath;
 import com.jme3.math.Vector3f;
 import com.jme3.util.TempVars;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
 
 /**
  * Persistent, single-owner guidance state. update never builds a page or searches a route.
@@ -463,33 +464,42 @@ public final class NavNavigator {
             motion.forward.clone();
         NavMode mode = motion.mode;
         if (
-            world.plan(() -> {
-                // A new target can supersede this request while it waits in the
-                // queue. Do not spend a frame searching for a discarded route.
-                if (world.closed || requestId != id) return;
-                NavPath route;
-                try {
-                    route = world.search(snapshot, policy, start, goal, mode, speed, forward);
-                } catch (RuntimeException exception) {
-                    route =
-                        new NavPath(
-                            world,
-                            policy.revision,
-                            snapshot.revision,
-                            snapshot.surfaceRevision,
-                            null,
-                            null,
-                            null,
-                            NavReason.FAILED,
-                            Double.POSITIVE_INFINITY
+            world.plan(new BooleanSupplier() {
+                private boolean continuing;
+
+                @Override
+                public boolean getAsBoolean() {
+                    if (world.closed || requestId != id) {
+                        // Drop queued or partly explored routes superseded by a new target.
+                        if (continuing) world.releasePlanningSlice();
+                        return true;
+                    }
+                    NavPath route;
+                    try {
+                        if (world.hasPlanningSlices()) {
+                            route = world.searchSlice(snapshot, policy, start, goal, mode, speed, forward, !continuing);
+                            if (route == null) {
+                                continuing = true;
+                                return false;
+                            }
+                        } else {
+                            route = world.search(snapshot, policy, start, goal, mode, speed, forward);
+                        }
+                    } catch (RuntimeException exception) {
+                        if (world.hasPlanningSlices()) world.releasePlanningSlice();
+                        route = new NavPath(
+                            world, policy.revision, snapshot.revision, snapshot.surfaceRevision,
+                            null, null, null, NavReason.FAILED, Double.POSITIVE_INFINITY
                         );
-                }
-                if (!world.closed && requestId == id) {
-                    Result ready = new Result(id, route), previous;
-                    do {
-                        previous = completed.get();
-                        if (previous != null && previous.id > id) return;
-                    } while (!completed.compareAndSet(previous, ready));
+                    }
+                    if (!world.closed && requestId == id) {
+                        Result ready = new Result(id, route), previous;
+                        do {
+                            previous = completed.get();
+                            if (previous != null && previous.id > id) return true;
+                        } while (!completed.compareAndSet(previous, ready));
+                    }
+                    return true;
                 }
             })
         ) {
