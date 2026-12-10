@@ -47,8 +47,8 @@ sourceSets {
 dependencies {
     teavmSmokeImplementation project(':jme3-core')
     teavmSmokeImplementation project(':nge-web')
-    teavmSmokeImplementation "org.ngengine:teavm-tooling:${rootProject.ext.teaVmVersion}"
-    teavmSmokeImplementation "org.ngengine:teavm-classlib:${rootProject.ext.teaVmVersion}"
+    teavmSmokeImplementation "org.ngengine:mokavm-tooling:${rootProject.ext.teaVmVersion}"
+    teavmSmokeImplementation "org.ngengine:mokavm-classlib:${rootProject.ext.teaVmVersion}"
 }
 tasks.register('compileTeaVMSmokeJavaScript', JavaExec) {
     group = 'verification'

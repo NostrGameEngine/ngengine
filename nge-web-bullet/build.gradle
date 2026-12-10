@@ -17,12 +17,12 @@ dependencies {
     implementation project(':jme3-core')
     implementation project(':jme3-terrain')
 
-    api "org.ngengine:teavm-jso:${teaVmVersion}"
-    api "org.ngengine:teavm-jso-apis:${teaVmVersion}"
-    api "org.ngengine:teavm-metaprogramming-api:${teaVmVersion}"
-    api "org.ngengine:teavm-classlib:${teaVmVersion}"
-    api "org.ngengine:teavm-tooling:${teaVmVersion}"
-    api "org.ngengine:teavm-core:${teaVmVersion}"
+    api "org.ngengine:mokavm-jso:${teaVmVersion}"
+    api "org.ngengine:mokavm-jso-apis:${teaVmVersion}"
+    api "org.ngengine:mokavm-metaprogramming-api:${teaVmVersion}"
+    api "org.ngengine:mokavm-classlib:${teaVmVersion}"
+    api "org.ngengine:mokavm-tooling:${teaVmVersion}"
+    api "org.ngengine:mokavm-core:${teaVmVersion}"
 }
 
 
