@@ -31,9 +31,9 @@
  */
 package org.ngengine.world2d.player;
 
-import org.box2d4j.b2BodyId;
-import org.box2d4j.b2ShapeId;
-import org.box2d4j.b2Vec2;
+import org.ngengine.box2d4j.b2BodyId;
+import org.ngengine.box2d4j.b2ShapeId;
+import org.ngengine.box2d4j.b2Vec2;
 import org.ngengine.components.AbstractComponent;
 import org.ngengine.components.ComponentManager;
 import org.ngengine.world2d.box2d.TiledPhysicsComponent;
@@ -41,7 +41,7 @@ import org.ngengine.world2d.box2d.TiledPhysicsComponent;
 import com.jme3.math.FastMath;
 import com.jme3.math.Vector2f;
 
-import static org.box2d4j.B2.*;
+import static org.ngengine.box2d4j.B2.*;
 
 /**
  * Base component for a physics-driven player in a Tiled world.

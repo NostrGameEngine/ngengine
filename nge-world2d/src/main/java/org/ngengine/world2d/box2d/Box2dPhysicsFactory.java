@@ -36,14 +36,14 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.logging.Logger;
 
-import org.box2d4j.b2BodyDef;
-import org.box2d4j.b2BodyId;
-import org.box2d4j.b2Circle;
-import org.box2d4j.b2Hull;
-import org.box2d4j.b2Polygon;
-import org.box2d4j.b2ShapeDef;
-import org.box2d4j.b2ShapeId;
-import org.box2d4j.b2Vec2;
+import org.ngengine.box2d4j.b2BodyDef;
+import org.ngengine.box2d4j.b2BodyId;
+import org.ngengine.box2d4j.b2Circle;
+import org.ngengine.box2d4j.b2Hull;
+import org.ngengine.box2d4j.b2Polygon;
+import org.ngengine.box2d4j.b2ShapeDef;
+import org.ngengine.box2d4j.b2ShapeId;
+import org.ngengine.box2d4j.b2Vec2;
 import org.ngengine.platform.NGEUtils;
 import org.ngengine.world2d.PropertiesKeys;
 import org.ngengine.world2d.PropertiesKeys.phy;
@@ -62,7 +62,7 @@ import org.ngengine.world2d.tiled.enums.ObjectShape;
 import org.ngengine.world2d.tiled.enums.Orientation;
 import org.ngengine.world2d.tiled.util.CoordinateSystem;
 
-import static org.box2d4j.B2.*;
+import static org.ngengine.box2d4j.B2.*;
 
 public class Box2dPhysicsFactory {
 

@@ -9,12 +9,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.concurrent.atomic.AtomicBoolean;
 
-import org.box2d4j.b2BodyId;
-import org.box2d4j.b2Circle;
-import org.box2d4j.b2ShapeDef;
-import org.box2d4j.b2ShapeId;
-import org.box2d4j.b2Vec2;
-import org.box2d4j.b2WorldId;
+import org.ngengine.box2d4j.b2BodyId;
+import org.ngengine.box2d4j.b2Circle;
+import org.ngengine.box2d4j.b2ShapeDef;
+import org.ngengine.box2d4j.b2ShapeId;
+import org.ngengine.box2d4j.b2Vec2;
+import org.ngengine.box2d4j.b2WorldId;
 import org.junit.jupiter.api.Test;
 import org.ngengine.config.NGEAppSettings;
 import org.ngengine.world2d.box2d.TiledPhysicsComponent;
@@ -24,7 +24,7 @@ import org.ngengine.world2d.tiled.core.TiledObjectLayer;
 import org.ngengine.world2d.tiled.core.entity.TiledObjectEntity;
 import org.ngengine.world2d.tiled.core.tileset.Tile;
 
-import static org.box2d4j.B2.*;
+import static org.ngengine.box2d4j.B2.*;
 
 class TiledPhysicsTileSwapTest {
     @Test
