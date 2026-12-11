@@ -1,0 +1,16 @@
+name: Release train receipt
+
+on:
+  workflow_run:
+    workflows: ["Build NGE"]
+    types: [completed]
+
+permissions:
+  contents: read
+
+jobs:
+  receipt:
+    if: github.event.workflow_run.event == 'release' && github.event.workflow_run.conclusion == 'success'
+    uses: NostrGameEngine/libs.catalog/.github/workflows/release-train-callback.yml@main
+    secrets:
+      RELEASE_CATALOG_REPORT_TOKEN: ${{ secrets.RELEASE_CATALOG_REPORT_TOKEN }}

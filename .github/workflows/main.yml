@@ -295,7 +295,11 @@ jobs:
           path: dist/merged-natives.zip
 
       - name: Publish Snapshot
-        if: matrix.deploy == true && github.event_name != 'pull_request' && ( github.event_name != 'release' || github.event.release.prerelease == true )
+        if: >-
+          matrix.deploy == true &&
+          (github.event_name == 'release' && github.event.release.prerelease == true ||
+           github.event_name == 'push' && github.ref == 'refs/heads/master' &&
+           vars.NGE_PUBLISH_SNAPSHOTS == 'true')
         env:
           SONATYPE_USERNAME: ${{ secrets.SONATYPE_USERNAME }}
           SONATYPE_PASSWORD: ${{ secrets.SONATYPE_PASSWORD }}
