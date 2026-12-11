@@ -35,9 +35,9 @@ package org.ngengine.world2d.tiled.components;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 
-import org.box2d4j.b2ContactBeginTouchEvent;
-import org.box2d4j.b2ContactEndTouchEvent;
-import org.box2d4j.b2WorldId;
+import org.ngengine.box2d4j.b2ContactBeginTouchEvent;
+import org.ngengine.box2d4j.b2ContactEndTouchEvent;
+import org.ngengine.box2d4j.b2WorldId;
 import org.ngengine.components.AbstractComponentManager;
 import org.ngengine.components.Component;
 import org.ngengine.components.ComponentMount;

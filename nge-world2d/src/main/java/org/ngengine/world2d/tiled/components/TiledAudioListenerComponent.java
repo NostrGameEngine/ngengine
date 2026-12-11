@@ -14,7 +14,7 @@ import org.ngengine.world2d.tiled.components.fragments.TiledEntityLogicFragment;
 import org.ngengine.world2d.tiled.core.TiledBase;
 import org.ngengine.world2d.tiled.core.entity.TiledObjectEntity;
 import org.ngengine.world2d.tiled.util.CoordinateSystem;
-import org.box2d4j.b2Vec2;
+import org.ngengine.box2d4j.b2Vec2;
 
 import com.jme3.app.Application;
 import com.jme3.audio.AudioListenerState;
@@ -23,7 +23,7 @@ import com.jme3.math.Vector2f;
 import com.jme3.math.Vector3f;
 import com.jme3.renderer.Camera;
 
-import static org.box2d4j.B2.b2Body_GetPosition;
+import static org.ngengine.box2d4j.B2.b2Body_GetPosition;
 
 /**
  * Anchors the application audio listener to a Tiled object in physics space.

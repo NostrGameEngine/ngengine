@@ -5,7 +5,7 @@ buildscript {
         maven { url = uri("https://central.sonatype.com/repository/maven-snapshots/") }
     }
     dependencies {
-        classpath libs.libjgliosGradlePluginSnapshot
+        classpath(rootProject.ext.useSnapshotDependencies ? libs.libjgliosGradlePluginSnapshot : libs.libjgliosGradlePlugin)
     }
 }
 
@@ -319,11 +319,11 @@ dependencies {
     implementation project(':jme3-ios')
     implementation project(':jme3-saferallocator')
     implementation libs.nge.platform.ios.snapshot
-    implementation libs.libjgliosCoreIosSnapshot
-    implementation libs.libjgliosGlesIosSnapshot
-    implementation libs.libjgliosSdl3IosSnapshot
-    implementation libs.libjgliosOpenalIosSnapshot
-    implementation libs.libjgliosAngleIosSnapshot
+    implementation(rootProject.ext.useSnapshotDependencies ? libs.libjgliosCoreIosSnapshot : libs.libjgliosCoreIos)
+    implementation(rootProject.ext.useSnapshotDependencies ? libs.libjgliosGlesIosSnapshot : libs.libjgliosGlesIos)
+    implementation(rootProject.ext.useSnapshotDependencies ? libs.libjgliosSdl3IosSnapshot : libs.libjgliosSdl3Ios)
+    implementation(rootProject.ext.useSnapshotDependencies ? libs.libjgliosOpenalIosSnapshot : libs.libjgliosOpenalIos)
+    implementation(rootProject.ext.useSnapshotDependencies ? libs.libjgliosAngleIosSnapshot : libs.libjgliosAngleIos)
     implementation project(':jme3-effects')
     implementation project(':jme3-jbullet')
     implementation project(':jme3-jogg')

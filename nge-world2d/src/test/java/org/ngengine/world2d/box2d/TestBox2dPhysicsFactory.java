@@ -2,8 +2,8 @@ package org.ngengine.world2d.box2d;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
-import org.box2d4j.b2Polygon;
-import org.box2d4j.b2Vec2;
+import org.ngengine.box2d4j.b2Polygon;
+import org.ngengine.box2d4j.b2Vec2;
 import org.junit.jupiter.api.Test;
 import org.ngengine.world2d.box2d.Box2dPhysicsFactory.PhysicsDef;
 import org.ngengine.world2d.tiled.core.TiledBase;

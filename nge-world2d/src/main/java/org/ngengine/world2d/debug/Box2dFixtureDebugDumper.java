@@ -10,12 +10,12 @@ package org.ngengine.world2d.debug;
 
 import java.util.Locale;
 
-import org.box2d4j.b2BodyId;
-import org.box2d4j.b2Circle;
-import org.box2d4j.b2Polygon;
-import org.box2d4j.b2ShapeId;
-import org.box2d4j.b2Transform;
-import org.box2d4j.b2Vec2;
+import org.ngengine.box2d4j.b2BodyId;
+import org.ngengine.box2d4j.b2Circle;
+import org.ngengine.box2d4j.b2Polygon;
+import org.ngengine.box2d4j.b2ShapeId;
+import org.ngengine.box2d4j.b2Transform;
+import org.ngengine.box2d4j.b2Vec2;
 import org.ngengine.config.NGEAppSettings;
 import org.ngengine.world2d.box2d.Box2dUserData;
 import org.ngengine.world2d.tiled.core.TiledEntity;
@@ -25,7 +25,7 @@ import org.ngengine.world2d.tiled.util.CoordinateSystem;
 
 import com.jme3.math.Vector2f;
 
-import static org.box2d4j.B2.*;
+import static org.ngengine.box2d4j.B2.*;
 
 public final class Box2dFixtureDebugDumper {
     public static final String SETTING = "PhysicsFixtureDebug";

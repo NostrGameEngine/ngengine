@@ -7,7 +7,7 @@ dependencies {
     api project(':nge-gui')
     api project(':jme3-networking')
     implementation project(':jme3-plugins')
-    api(useSnapshotDeps ? libs.box2d4j.snapshot : libs.box2d4j)
+    api libs.box2d4j
 
     compileOnly 'com.github.luben:zstd-jni:1.5.0-1' // for z-standard compression and decompression
     implementation 'net.sf.kxml:kxml2:2.3.0'

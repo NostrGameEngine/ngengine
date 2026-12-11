@@ -10,9 +10,9 @@ package org.ngengine.world2d.box2d;
 import java.util.ArrayList;
 import java.util.List;
 
-import org.box2d4j.b2BodyId;
-import org.box2d4j.b2ContactData;
-import org.box2d4j.b2Vec2;
+import org.ngengine.box2d4j.b2BodyId;
+import org.ngengine.box2d4j.b2ContactData;
+import org.ngengine.box2d4j.b2Vec2;
 import org.ngengine.Components;
 import org.ngengine.components.AbstractComponent;
 import org.ngengine.components.ComponentManager;
@@ -24,7 +24,7 @@ import org.ngengine.world2d.tiled.core.TiledBase;
 
 import com.jme3.math.FastMath;
 
-import static org.box2d4j.B2.*;
+import static org.ngengine.box2d4j.B2.*;
 
 /**
  * Plays short positional scrape samples while a dynamic Tiled body moves in

@@ -1,10 +1,11 @@
+def useSnapshotDeps = rootProject.ext.useSnapshotDependencies
+
 dependencies {
     api project(':jme3-core')
     api project(':jme3-plugins')
-    // Device-family classification requires the updated core Java/JNI bridge.
-    api libs.libjgliosCoreIosSnapshot
-    api libs.libjgliosGlesIosSnapshot
-    api libs.libjgliosSdl3IosSnapshot
-    api libs.libjgliosOpenalIosSnapshot
-    api libs.libjgliosAngleIosSnapshot
+    api(useSnapshotDeps ? libs.libjgliosCoreIosSnapshot : libs.libjgliosCoreIos)
+    api(useSnapshotDeps ? libs.libjgliosGlesIosSnapshot : libs.libjgliosGlesIos)
+    api(useSnapshotDeps ? libs.libjgliosSdl3IosSnapshot : libs.libjgliosSdl3Ios)
+    api(useSnapshotDeps ? libs.libjgliosOpenalIosSnapshot : libs.libjgliosOpenalIos)
+    api(useSnapshotDeps ? libs.libjgliosAngleIosSnapshot : libs.libjgliosAngleIos)
 }
