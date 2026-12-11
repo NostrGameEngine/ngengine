@@ -85,7 +85,7 @@ dependencies {
     implementation project(':jme3-plugins-json')
     implementation project(':jme3-plugins-json-gson')
     implementation project(':jme3-saferallocator')
-    implementation libs.nge.platform.android.snapshot
+    implementation(rootProject.ext.useSnapshotDependencies ? libs.nge.platform.android.snapshot : libs.nge.platform.android)
     implementation project(':jme3-terrain')
     implementation files(examplesJar.flatMap { it.archiveFile })
 }

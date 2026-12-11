@@ -230,6 +230,9 @@ publishing {
     }
 
     repositories {
+        if (rootProject.ngeReleaseCandidate) {
+            rootProject.ngeStagingPublication(delegate)
+        } else {
         mavenLocal()
         maven {
             name = "distFolder"
@@ -247,10 +250,9 @@ publishing {
                     }
                 }
         }
+        }
     }
 
-  
-    
 }
 
 publishToMavenLocal.doLast {

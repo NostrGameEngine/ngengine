@@ -134,6 +134,15 @@ try {
 }
 
 // Dependency selection must not depend on commit-hash artifact naming.
-ext.useSnapshotDependencies = providers.gradleProperty('useSnapshotDependencies')
+if (ngeReleaseCandidate) {
+    def candidateVersion = jmeVersionName ?: jmeGitTag.replaceFirst(/(?i)-RC$/, '')
+    if (!candidateVersion || candidateVersion =~ /(?i)-(SNAPSHOT|RC)(?:$|[-.])/) {
+        throw new GradleException('Set -PjmeVersionName to the final artifact version for an RC build')
+    }
+    jmeFullVersion = candidateVersion
+    jmeVersionTag = ''
+}
+
+ext.useSnapshotDependencies = !ngeReleaseCandidate && providers.gradleProperty('useSnapshotDependencies')
         .map { it.toBoolean() }
         .getOrElse(jmeVersionTag == 'SNAPSHOT' || jmeFullVersion.endsWith('-SNAPSHOT'))

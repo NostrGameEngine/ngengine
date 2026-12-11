@@ -1,0 +1,73 @@
+name: Publish NGE release candidate
+run-name: Candidate ${{ inputs.request }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      request: {type: string, required: true}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nge-release-candidate
+  cancel-in-progress: false
+
+jobs:
+  staging_credentials:
+    name: NGE staging credentials
+    if: github.repository == 'NostrGameEngine/ngengine' && github.ref_type == 'tag' && endsWith(github.ref_name, '-RC')
+    runs-on: ubuntu-latest
+    environment: release-candidate
+    permissions: {}
+    outputs:
+      available: ${{ steps.credentials.outputs.available }}
+    steps:
+      - name: Staging credentials configured
+        id: credentials
+        env:
+          AVAILABLE: ${{ secrets.NGE_STAGING_USERNAME != '' && secrets.NGE_STAGING_PASSWORD != '' }}
+        if: env.AVAILABLE == 'true'
+        run: echo 'available=true' >> "$GITHUB_OUTPUT"
+      - name: Explain skipped candidate
+        if: steps.credentials.outputs.available != 'true'
+        run: echo '::notice::Skipping the release candidate because staging credentials are not configured.'
+  stage:
+    needs: staging_credentials
+    if: needs.staging_credentials.outputs.available == 'true' && (github.repository == 'NostrGameEngine/ngengine' && github.ref_type == 'tag' && endsWith(github.ref_name, '-RC'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    environment: release-candidate
+    steps:
+      - name: Validate the candidate tag
+        shell: bash
+        env:
+          NGE_RC_TAG: ${{ github.ref_name }}
+        run: |
+          if [[ ! "$NGE_RC_TAG" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+-RC$ ]]; then
+            echo '::error::Expected a numeric release tag followed by -RC.'
+            exit 1
+          fi
+          version=${NGE_RC_TAG%-RC}
+          echo "NGE_RC_VERSION=${version#v}" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6.0.1
+        with:
+          distribution: temurin
+          java-version: |
+            11
+            21
+            25
+      - uses: gradle/actions/wrapper-validation@v6.3.0
+      - name: Build and verify the release candidate
+        run: ./gradlew --no-daemon -PreleaseCandidate=true -PjmeVersionName="$NGE_RC_VERSION" -x checkstyleMain -x checkstyleTest build
+      - name: Publish only to NGE staging
+        env:
+          ORG_GRADLE_PROJECT_ngeStagingUsername: ${{ secrets.NGE_STAGING_USERNAME }}
+          ORG_GRADLE_PROJECT_ngeStagingPassword: ${{ secrets.NGE_STAGING_PASSWORD }}
+        run: |
+          : "${ORG_GRADLE_PROJECT_ngeStagingUsername:?Missing staging username}"
+          : "${ORG_GRADLE_PROJECT_ngeStagingPassword:?Missing staging password}"
+          ./gradlew --no-daemon -PreleaseCandidate=true -PjmeVersionName="$NGE_RC_VERSION" publishReleaseCandidate

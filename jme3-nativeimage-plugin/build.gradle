@@ -19,6 +19,7 @@ ext {
     includeTimestampInVersion = findProperty('includeTimestampInVersion') ?: rootProperties.getProperty('includeTimestampInVersion', 'false')
 }
 
+apply from: file('../gradle/nge-release-repositories.gradle')
 apply from: file('../version.gradle')
 
 group = 'org.ngengine'
@@ -27,7 +28,7 @@ version = jmeFullVersion
 def sonatypeUser = findProperty('sonatypeUsername') ?: findProperty('centralUsername') ?: System.getenv('SONATYPE_USERNAME') ?: 'Unknown user'
 def sonatypeToken = findProperty('sonatypePassword') ?: findProperty('centralPassword') ?: System.getenv('SONATYPE_PASSWORD') ?: 'Unknown password'
 
-nexusPublishing {
+if (!ngeReleaseCandidate) nexusPublishing {
     repositories {
         sonatype {
             nexusUrl.set(uri('https://ossrh-staging-api.central.sonatype.com/service/local/'))
@@ -40,8 +41,8 @@ nexusPublishing {
 }
 
 repositories {
+    ngeDependencyRepositories(delegate, useSnapshotDependencies)
     gradlePluginPortal()
-    mavenCentral()
 }
 
 java {
@@ -117,6 +118,9 @@ publishing {
     }
 
     repositories {
+        if (ngeReleaseCandidate) {
+            ngeStagingPublication(delegate)
+        } else {
         maven {
             name = 'Dist'
             url = file('../dist/maven')
@@ -136,6 +140,7 @@ publishing {
             }
             name = 'SNAPSHOT'
             url = 'https://central.sonatype.com/repository/maven-snapshots/'
+        }
         }
     }
 }
