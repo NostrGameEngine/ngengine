@@ -103,7 +103,7 @@ jobs:
   # Build iOS natives
   BuildIosNatives:
     name: Build natives for iOS
-    runs-on: macOS-14
+    runs-on: macos-15
 
     steps:
       - name: Check default JAVAs 
@@ -115,10 +115,10 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Setup the XCode version to 15.1.0 
+      - name: Setup Xcode 16.4
         uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1.7.0
         with:
-          xcode-version: '15.1.0'
+          xcode-version: '16.4'
 
       - name: Clone the repo
         uses: actions/checkout@v6.0.2
