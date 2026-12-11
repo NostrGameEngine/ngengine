@@ -26,13 +26,16 @@ def basisEncoderVersion = findProperty('basisEncoderVersion')
         ?: (rootProject.ext.useSnapshotDependencies
             ? libs.versions.basisUniversalSnapshot.get() : libs.versions.basisUniversal.get())
 
+def sonatypeUser = findProperty('sonatypeUsername') ?: findProperty('centralUsername') ?: System.getenv('SONATYPE_USERNAME') ?: 'Unknown user'
+def sonatypeToken = findProperty('sonatypePassword') ?: findProperty('centralPassword') ?: System.getenv('SONATYPE_PASSWORD') ?: 'Unknown password'
+
 nexusPublishing {
     repositories {
         sonatype {
             nexusUrl.set(uri('https://ossrh-staging-api.central.sonatype.com/service/local/'))
             snapshotRepositoryUrl.set(uri('https://central.sonatype.com/repository/maven-snapshots/'))
-            username = findProperty('sonatypeUsername') ?: findProperty('centralUsername') ?: 'Unknown user'
-            password = findProperty('sonatypePassword') ?: findProperty('centralPassword') ?: 'Unknown password'
+            username = sonatypeUser
+            password = sonatypeToken
             packageGroup = 'org.ngengine'
         }
     }
@@ -125,16 +128,16 @@ publishing {
         }
         maven {
             credentials {
-                username = hasProperty('centralUsername') ? centralUsername : 'Unknown user'
-                password = hasProperty('centralPassword') ? centralPassword : 'Unknown password'
+                username = findProperty('centralUsername') ?: sonatypeUser
+                password = findProperty('centralPassword') ?: sonatypeToken
             }
             name = 'Central'
             url = 'https://ossrh-staging-api.central.sonatype.com/service/local/staging/deploy/maven2/'
         }
         maven {
             credentials {
-                username = hasProperty('centralUsername') ? centralUsername : 'Unknown user'
-                password = hasProperty('centralPassword') ? centralPassword : 'Unknown password'
+                username = findProperty('centralUsername') ?: sonatypeUser
+                password = findProperty('centralPassword') ?: sonatypeToken
             }
             name = 'SNAPSHOT'
             url = 'https://central.sonatype.com/repository/maven-snapshots/'
@@ -146,13 +149,13 @@ tasks.register('install') {
     dependsOn 'publishToMavenLocal'
 }
 
+def pluginSigningKey = System.getenv('GPG_PRIVATE_KEY') ?: gradle.rootProject.findProperty('signingKey')
+def pluginSigningPassword = System.getenv('GPG_PASSPHRASE') ?: gradle.rootProject.findProperty('signingPassword')
 signing {
-    def signingKey = gradle.rootProject.findProperty('signingKey')
-    def signingPassword = gradle.rootProject.findProperty('signingPassword')
-    useInMemoryPgpKeys(signingKey, signingPassword)
+    useInMemoryPgpKeys(pluginSigningKey, pluginSigningPassword)
     sign publishing.publications
 }
 
 tasks.withType(Sign).configureEach {
-    onlyIf { gradle.rootProject.hasProperty('signingKey') }
+    onlyIf { pluginSigningKey }
 }
