@@ -3,6 +3,7 @@ name: Android Screenshot Test
 on:
   push:
     branches:
+      - codex/next2-android-screenshot-baseline
       - master
       - v3.7
       - v3.6
@@ -11,6 +12,9 @@ on:
       - v3.3
       - ios-2024_2
   pull_request:
+
+permissions:
+  contents: read
 
 jobs:
   screenshot-test-android:

@@ -2,6 +2,7 @@ name: Build NGE
 
 on:
   push:
+    branches-ignore: [codex/next2-android-screenshot-baseline]
   pull_request:
   release:
     types: [published, released]
