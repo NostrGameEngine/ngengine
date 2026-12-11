@@ -1,0 +1,19 @@
+name: Publish NGE release candidate
+run-name: Candidate ${{ inputs.request }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      request: {type: string, required: true}
+
+permissions: {}
+
+jobs:
+  refuse:
+    runs-on: ubuntu-latest
+    steps:
+      # GitHub requires registration on the default branch. The enabled branch's
+      # candidate tag supplies the workflow that actually builds and publishes.
+      - run: |
+          echo '::error::Release candidates must use a tag from an enabled release branch.'
+          exit 1
