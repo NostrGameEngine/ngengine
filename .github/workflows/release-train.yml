@@ -1,0 +1,33 @@
+name: Release train
+run-name: Release train ${{ inputs.train_id }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      train_id:
+        type: string
+        required: true
+      version:
+        type: string
+        required: true
+      source_sha:
+        type: string
+        required: true
+      catalog_sha:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    uses: NostrGameEngine/libs.catalog/.github/workflows/release-train-repository.yml@main
+    with:
+      train_id: ${{ inputs.train_id }}
+      version: ${{ inputs.version }}
+      source_sha: ${{ inputs.source_sha }}
+      catalog_sha: ${{ inputs.catalog_sha }}
+    secrets:
+      RELEASE_REPOSITORY_APP_CLIENT_ID: ${{ secrets.RELEASE_REPOSITORY_APP_CLIENT_ID }}
+      RELEASE_REPOSITORY_APP_PRIVATE_KEY: ${{ secrets.RELEASE_REPOSITORY_APP_PRIVATE_KEY }}
