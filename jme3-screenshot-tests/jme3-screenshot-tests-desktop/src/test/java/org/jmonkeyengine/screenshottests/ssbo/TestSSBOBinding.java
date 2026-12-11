@@ -40,11 +40,13 @@ import com.jme3.math.Vector3f;
 import com.jme3.scene.Geometry;
 import com.jme3.scene.shape.Quad;
 import com.jme3.shader.bufferobject.BufferObject;
+import com.jme3.system.AppSettings;
 import com.jme3.util.BufferUtils;
 import org.jmonkeyengine.screenshottests.testframework.TestType;
 import org.jmonkeyengine.screenshottests.testframework.desktop.DesktopRunner;
 import org.jmonkeyengine.screenshottests.testframework.desktop.ScreenshotTestDesktopBase;
 import org.junit.jupiter.api.TestInfo;
+import org.junit.jupiter.api.condition.DisabledIfSystemProperty;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -67,6 +69,8 @@ import java.util.stream.Stream;
  * as a single color. If all bindings are correct, the result is white.
  */
 @SuppressWarnings("OptionalGetWithoutIsPresent")
+@DisabledIfSystemProperty(named = "jme.screenshot.renderer", matches = AppSettings.ANGLE_GLES3,
+        disabledReason = "The ANGLE desktop backend uses GLES 3.0; these SSBO shaders require desktop GLSL 4.30")
 public class TestSSBOBinding extends ScreenshotTestDesktopBase {
 
     private static Stream<Arguments> testParameters() {
