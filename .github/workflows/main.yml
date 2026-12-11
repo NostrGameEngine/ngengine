@@ -4,7 +4,8 @@ on:
   push:
   pull_request:
   release:
-    types: [published, released]
+    # One run per publication, including stable releases and prereleases.
+    types: [published]
 
 jobs:
   Checkstyle:
