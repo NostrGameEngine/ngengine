@@ -318,7 +318,7 @@ dependencies {
     implementation project(':jme3-core')
     implementation project(':jme3-ios')
     implementation project(':jme3-saferallocator')
-    implementation libs.nge.platform.ios.snapshot
+    implementation(rootProject.ext.useSnapshotDependencies ? libs.nge.platform.ios.snapshot : libs.nge.platform.ios)
     implementation(rootProject.ext.useSnapshotDependencies ? libs.libjgliosCoreIosSnapshot : libs.libjgliosCoreIos)
     implementation(rootProject.ext.useSnapshotDependencies ? libs.libjgliosGlesIosSnapshot : libs.libjgliosGlesIos)
     implementation(rootProject.ext.useSnapshotDependencies ? libs.libjgliosSdl3IosSnapshot : libs.libjgliosSdl3Ios)

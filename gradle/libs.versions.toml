@@ -140,6 +140,7 @@ stb-truetype-snapshot = { module = "org.ngengine:stb-truetype", version.ref = "s
 basis-decoder-snapshot = { module = "org.ngengine.basis:jbasis-universal-decoder", version.ref = "basisUniversalSnapshot" }
 
 # Release artifacts for NostrGameEngine libraries
+basis-decoder = { module = "org.ngengine.basis:jbasis-universal-decoder", version.ref = "basisUniversal" }
 native-directories = { module = "org.jmonkeyengine:native-directories", version.ref = "nativeBootstrap" }
 angle = { module = "org.ngengine:angle-natives", version.ref = "angle" }
 bech32 = { module = "org.ngengine:bech32", version.ref = "bech32" }
@@ -176,6 +177,7 @@ nge-gui = { module = "org.ngengine:nge-gui", version.ref = "ngengine" }
 nge-networking = { module = "org.ngengine:nge-networking", version.ref = "ngengine" }
 nge-platform-android = { module = "org.ngengine:nge-platform-android", version.ref = "ngePlatform" }
 nge-platform-common = { module = "org.ngengine:nge-platform-common", version.ref = "ngePlatform" }
+nge-platform-ios = { module = "org.ngengine:nge-platform-ios", version.ref = "ngePlatform" }
 nge-platform-jvm = { module = "org.ngengine:nge-platform-jvm", version.ref = "ngePlatform" }
 nge-platform-teavm = { module = "org.ngengine:nge-platform-teavm", version.ref = "ngePlatform" }
 nostr4j = { module = "org.ngengine:nostr4j", version.ref = "nostr4j" }

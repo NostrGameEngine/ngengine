@@ -1,0 +1,80 @@
+// This convention is applied by the build, not injected by CI.
+ext.ngeReleaseCandidate = providers.gradleProperty('releaseCandidate').map { it.toBoolean() }.getOrElse(false)
+ext.ngeStagingUrl = uri('https://maven.ngengine.org/staging/')
+
+ext.ngeDependencyRepositories = { repositories, boolean useDevelopmentRepositories ->
+    boolean development = useDevelopmentRepositories && !ngeReleaseCandidate
+    if (development) {
+        repositories.maven {
+            name = 'sonatypeSnapshots'
+            url = uri('https://central.sonatype.com/repository/maven-snapshots/')
+            mavenContent { snapshotsOnly() }
+        }
+        repositories.maven {
+            name = 'ngeSnapshots'
+            url = uri('https://maven.ngengine.org/snapshots/')
+            content { includeGroupByRegex('org\\.ngengine(\\..*)?') }
+            mavenContent { snapshotsOnly() }
+        }
+    }
+    if (development || ngeReleaseCandidate) {
+        repositories.maven {
+            name = 'ngeStaging'
+            url = ngeStagingUrl
+            content { includeGroupByRegex('org\\.ngengine(\\..*)?') }
+            mavenContent { releasesOnly() }
+        }
+    }
+    repositories.mavenCentral()
+}
+
+ext.ngeStagingPublication = { repositories ->
+    if (!ngeReleaseCandidate) {
+        throw new GradleException('Staging publication requires -PreleaseCandidate=true')
+    }
+    repositories.maven {
+        name = 'ngeStaging'
+        url = ngeStagingUrl
+        // Gradle reads these from ngeStagingUsername/ngeStagingPassword only for publish tasks.
+        credentials(org.gradle.api.credentials.PasswordCredentials)
+    }
+}
+
+// CI selects an additional publishing destination; it doesn't replace dependency repositories.
+def ngeRegistryToken = providers.gradleProperty('ngeRegistryToken').orNull?.trim()
+if (ngeRegistryToken && !ngeReleaseCandidate) {
+    def credentialsParts = ngeRegistryToken.split(':', 2)
+    if (credentialsParts.length != 2 || !credentialsParts[0] || !credentialsParts[1]) {
+        throw new GradleException('The NGE publishing token must have the form alias:token')
+    }
+    gradle.projectsEvaluated {
+        rootProject.allprojects.each { owner ->
+            def publishing = owner.extensions.findByType(org.gradle.api.publish.PublishingExtension)
+            if (publishing == null) return
+            def publications = publishing.publications.withType(org.gradle.api.publish.maven.MavenPublication)
+            if (publications.empty) return
+
+            def modes = publications.collect { publication ->
+                String version = publication.version
+                if (!(publication.groupId ==~ /org\.ngengine(?:\..+)?/) ||
+                        !(version ==~ /[0-9][0-9A-Za-z]*(?:[.-][0-9A-Za-z]+)*/) ||
+                        (version =~ /(?i)-RC(?:$|[.-])/)) {
+                    throw new GradleException("Not a publishable NGE release or snapshot: ${publication.groupId}:${publication.artifactId}:${version}")
+                }
+                version.endsWith('-SNAPSHOT') ? 'snapshots' : 'releases'
+            }.toSet()
+            if (modes.size() != 1) {
+                throw new GradleException("Mixed release and snapshot publications in ${owner.path}")
+            }
+            publishing.repositories.maven {
+                name = 'ngeRegistry'
+                url = owner.uri("https://maven.ngengine.org/${modes.first()}/")
+                credentials {
+                    username = credentialsParts[0]
+                    password = credentialsParts[1]
+                }
+                authentication { basic(org.gradle.authentication.http.BasicAuthentication) }
+            }
+        }
+    }
+}

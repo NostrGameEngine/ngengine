@@ -394,7 +394,7 @@ dependencies {
     // implementation project(':jme3-lwjgl')
     implementation project(':jme3-lwjgl3')
     implementation project(':jme3-saferallocator')
-    runtimeOnly libs.nge.platform.jvm.snapshot
+    runtimeOnly(rootProject.ext.useSnapshotDependencies ? libs.nge.platform.jvm.snapshot : libs.nge.platform.jvm)
     implementation project(':jme3-networking')
     implementation project(':jme3-plugins')
     implementation project(':jme3-plugins-json')

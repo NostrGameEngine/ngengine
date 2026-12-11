@@ -2,11 +2,29 @@ pluginManagement {
     includeBuild 'jme3-nativeimage-plugin'
     includeBuild 'jme3-basis-plugin'
     repositories {
+        def candidate = providers.gradleProperty('releaseCandidate').map { it.toBoolean() }.getOrElse(false)
+        def declaredVersion = providers.gradleProperty('jmeVersionName').getOrElse('')
+        def development = !candidate && (!declaredVersion || declaredVersion.endsWith('-SNAPSHOT'))
+        if (candidate) {
+            maven {
+                name = 'ngeStaging'
+                url = uri('https://maven.ngengine.org/staging/')
+                content { includeGroupByRegex('org\\.ngengine(\\..*)?') }
+                mavenContent { releasesOnly() }
+            }
+        }
         mavenCentral()
-        maven { url = uri("https://central.sonatype.com/repository/maven-snapshots/") }
+        if (development) {
+            maven {
+                url = uri('https://central.sonatype.com/repository/maven-snapshots/')
+                mavenContent { snapshotsOnly() }
+            }
+        }
         gradlePluginPortal()
         google()
-        mavenLocal()
+        if (development) {
+            mavenLocal()
+        }
     }
     plugins {
         id("org.gradle.toolchains.foojay-resolver-convention") version "1.0.0"

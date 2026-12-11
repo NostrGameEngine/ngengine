@@ -19,8 +19,7 @@ dependencies {
     implementation(useSnapshotDeps ? libs.stb.image.snapshot : libs.stb.image)
     implementation(useSnapshotDeps ? libs.imagewebp.snapshot : libs.imagewebp)
     implementation(useSnapshotDeps ? libs.stb.truetype.snapshot : libs.stb.truetype)
-    // jBasis currently has only a published snapshot, as required by this loader.
-    implementation libs.basis.decoder.snapshot
+    implementation(useSnapshotDeps ? libs.basis.decoder.snapshot : libs.basis.decoder)
     implementation(useSnapshotDeps ? libs.nanosvg.chicory.java.snapshot : libs.nanosvg.chicory.java) {
         exclude group: 'com.dylibso.chicory'
     }
