@@ -12,6 +12,11 @@ on:
       - ios-2024_2
   pull_request:
 
+env:
+  NGE_CHECK_RELEASE_PINS: >-
+    ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository &&
+        startsWith(github.head_ref, 'release-train/') }}
+
 jobs:
   screenshot-test-android:
     runs-on: ubuntu-latest
@@ -45,6 +50,7 @@ jobs:
         run: |
           cat > android-test-script.sh << 'EOF'
           #!/usr/bin/env bash
+          if [ "$NGE_CHECK_RELEASE_PINS" = true ]; then export ORG_GRADLE_PROJECT_useSnapshotDependencies=false; fi
           curl -L https://maven.google.com/androidx/test/services/test-services/1.6.0/test-services-1.6.0.apk --output test-services-1.6.0.apk
           adb install -r -g test-services-1.6.0.apk
           exit_code=1
