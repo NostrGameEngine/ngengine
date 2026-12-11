@@ -39,7 +39,6 @@ import com.jme3.asset.DesktopAssetManager;
 import com.jme3.asset.plugins.ClasspathLocator;
 import com.jme3.asset.plugins.FileLocator;
 import com.jme3.math.ColorRGBA;
-import com.jme3.math.FastMath;
 import com.jme3.system.AppSettings;
 import com.jme3.texture.Image;
 import com.jme3.texture.image.ImageRaster;
@@ -220,9 +219,6 @@ public class ScreenshotTest{
         ScenarioScreenshotRecorder overallScreenshots = new ScenarioScreenshotRecorder();
         // usually there is a single scenario, but the framework can be set up to expect multiple scenarios that give identical results
         for(Scenario scenario : scenarios) {
-            FastMath.rand.setSeed(0); //try to make things deterministic by setting the random seed
-
-
             List<AppState> states = new ArrayList<>(Arrays.asList(scenario.states));
             TestDriver testDriver = new TestDriver(scenario.scenarioName, framesToTakeScreenshotsOn);
             states.add(testDriver);
