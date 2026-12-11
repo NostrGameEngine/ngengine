@@ -65,6 +65,8 @@ teavm = "0.13.0"
 
 [libraries]
 
+gradle-git = "org.ajoberstar:gradle-git:1.2.0"
+
 # Snapshot artifacts for NostrGameEngine libraries
 bech32-snapshot = { module = "org.ngengine:bech32", version.ref = "bech32-snapshot" }
 bolt11-snapshot = { module = "org.ngengine:bolt11", version.ref = "bolt11-snapshot" }
