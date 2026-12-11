@@ -32,7 +32,7 @@
 
 package org.ngengine.world2d.tiled.util;
 
-import org.box2d4j.b2Vec2;
+import org.ngengine.box2d4j.b2Vec2;
 
 import com.jme3.math.Vector2f;
 import com.jme3.util.TempVars;

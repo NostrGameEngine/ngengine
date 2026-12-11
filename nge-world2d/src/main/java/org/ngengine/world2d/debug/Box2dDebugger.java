@@ -13,10 +13,10 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-import org.box2d4j.b2DebugDraw;
-import org.box2d4j.b2Transform;
-import org.box2d4j.b2Vec2;
-import org.box2d4j.b2WorldId;
+import org.ngengine.box2d4j.b2DebugDraw;
+import org.ngengine.box2d4j.b2Transform;
+import org.ngengine.box2d4j.b2Vec2;
+import org.ngengine.box2d4j.b2WorldId;
 import org.ngengine.config.NGEAppSettings;
 import org.ngengine.runner.Runner;
 import org.ngengine.world2d.TiledWorld2d;
@@ -32,8 +32,8 @@ import com.jme3.renderer.queue.RenderQueue.Bucket;
 import com.jme3.scene.Geometry;
 import com.jme3.scene.Node;
 
-import static org.box2d4j.B2.b2TransformPoint;
-import static org.box2d4j.B2.b2World_Draw;
+import static org.ngengine.box2d4j.B2.b2TransformPoint;
+import static org.ngengine.box2d4j.B2.b2World_Draw;
 
 /** Draws Box2D4J shapes through the engine's regular scene graph. */
 public final class Box2dDebugger {

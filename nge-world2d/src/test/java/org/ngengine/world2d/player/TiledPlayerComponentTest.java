@@ -3,17 +3,17 @@ package org.ngengine.world2d.player;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import org.box2d4j.b2BodyDef;
-import org.box2d4j.b2BodyId;
-import org.box2d4j.b2ShapeDef;
-import org.box2d4j.b2Vec2;
-import org.box2d4j.b2WorldId;
-import org.box2d4j.b2WorldDef;
+import org.ngengine.box2d4j.b2BodyDef;
+import org.ngengine.box2d4j.b2BodyId;
+import org.ngengine.box2d4j.b2ShapeDef;
+import org.ngengine.box2d4j.b2Vec2;
+import org.ngengine.box2d4j.b2WorldId;
+import org.ngengine.box2d4j.b2WorldDef;
 import org.junit.jupiter.api.Test;
 
 import com.jme3.math.Vector2f;
 
-import static org.box2d4j.B2.*;
+import static org.ngengine.box2d4j.B2.*;
 
 public class TiledPlayerComponentTest {
     @Test

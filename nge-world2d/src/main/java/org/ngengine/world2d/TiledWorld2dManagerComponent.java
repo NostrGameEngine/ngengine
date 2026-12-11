@@ -47,13 +47,13 @@ import java.util.function.Consumer;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
-import org.box2d4j.b2ContactBeginTouchEvent;
-import org.box2d4j.b2ContactEndTouchEvent;
-import org.box2d4j.b2ContactEvents;
-import org.box2d4j.b2ShapeId;
-import org.box2d4j.b2Vec2;
-import org.box2d4j.b2WorldDef;
-import org.box2d4j.b2WorldId;
+import org.ngengine.box2d4j.b2ContactBeginTouchEvent;
+import org.ngengine.box2d4j.b2ContactEndTouchEvent;
+import org.ngengine.box2d4j.b2ContactEvents;
+import org.ngengine.box2d4j.b2ShapeId;
+import org.ngengine.box2d4j.b2Vec2;
+import org.ngengine.box2d4j.b2WorldDef;
+import org.ngengine.box2d4j.b2WorldId;
 import org.ngengine.AsyncAssetManager;
 import org.ngengine.components.AbstractComponent;
 import org.ngengine.components.Component;
@@ -91,14 +91,14 @@ import org.ngengine.world2d.tiled.renderer.factory.MaterialFactory;
 import org.ngengine.world2d.tiled.renderer.factory.SpriteFactory;
 import jakarta.annotation.Nullable;
 
-import static org.box2d4j.B2.b2CreateWorld;
-import static org.box2d4j.B2.b2DefaultWorldDef;
-import static org.box2d4j.B2.b2DestroyWorld;
-import static org.box2d4j.B2.b2Shape_GetUserData;
-import static org.box2d4j.B2.b2Shape_IsValid;
-import static org.box2d4j.B2.b2World_IsValid;
-import static org.box2d4j.B2.b2World_GetContactEvents;
-import static org.box2d4j.B2.b2World_Step;
+import static org.ngengine.box2d4j.B2.b2CreateWorld;
+import static org.ngengine.box2d4j.B2.b2DefaultWorldDef;
+import static org.ngengine.box2d4j.B2.b2DestroyWorld;
+import static org.ngengine.box2d4j.B2.b2Shape_GetUserData;
+import static org.ngengine.box2d4j.B2.b2Shape_IsValid;
+import static org.ngengine.box2d4j.B2.b2World_IsValid;
+import static org.ngengine.box2d4j.B2.b2World_GetContactEvents;
+import static org.ngengine.box2d4j.B2.b2World_Step;
 
 /**
  * Component that manages one or more Tiled worlds

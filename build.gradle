@@ -25,7 +25,7 @@ plugins {
     id 'org.ngengine.nativeimage' apply false
 }
 apply from: file('version.gradle')
-ext.teaVmVersion = findProperty('teaVmVersion') ?: libs.versions.teavm.get()
+ext.teaVmVersion = findProperty('teaVmVersion') ?: libs.versions.mokavm.get()
 
 if(System.getenv("SONATYPE_USERNAME") || project.findProperty("sonatypeUsername")){
     nexusPublishing {
