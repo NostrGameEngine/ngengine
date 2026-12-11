@@ -4,7 +4,15 @@ on:
   push:
   pull_request:
   release:
-    types: [published, released]
+    # One run per publication, including stable releases and prereleases.
+    types: [published]
+
+env:
+  # Test the stable pins in catalog PRs opened by the train, not the snapshot aliases.
+  NGE_CHECK_RELEASE_PINS: >-
+    ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository &&
+         startsWith(github.head_ref, 'release-train/')) ||
+        (github.event_name == 'release' && github.event.release.prerelease == false) }}
 
 jobs:
   Checkstyle:
@@ -27,6 +35,7 @@ jobs:
         uses: gradle/actions/wrapper-validation@v6.3.0
       - name: Run Checkstyle
         run: |
+          if [ "$NGE_CHECK_RELEASE_PINS" = true ]; then export ORG_GRADLE_PROJECT_useSnapshotDependencies=false; fi
           ./gradlew checkstyleMain checkstyleTest --console=plain --stacktrace
       - name: Upload Checkstyle Reports
         uses: actions/upload-artifact@v7.0.1
@@ -57,6 +66,7 @@ jobs:
         uses: gradle/actions/wrapper-validation@v6.3.0
       - name: Run SpotBugs
         run: |
+          if [ "$NGE_CHECK_RELEASE_PINS" = true ]; then export ORG_GRADLE_PROJECT_useSnapshotDependencies=false; fi
           ./gradlew -PenableSpotBugs=true spotbugsMain spotbugsTest --console=plain --stacktrace
       - name: Upload SpotBugs Reports
         uses: actions/upload-artifact@v7.0.1
@@ -167,6 +177,7 @@ jobs:
         uses: gradle/actions/wrapper-validation@v6.3.0
       - name: Test with Gradle Wrapper
         run: |
+          if [ "$NGE_CHECK_RELEASE_PINS" = true ]; then export ORG_GRADLE_PROJECT_useSnapshotDependencies=false; fi
           if [ "${{ matrix.renderer }}" = "angle" ]; then
             TASK=screenshotTestAngle
           else
@@ -294,6 +305,10 @@ jobs:
           NGE_CAN_PUBLISH: ${{ steps.publication.outputs.allowed }}
           NGE_USE_SNAPSHOT_DEPENDENCIES: ${{ github.ref == 'refs/heads/next2' || github.base_ref == 'next2' }}
         run: |
+          if [ "$NGE_CHECK_RELEASE_PINS" = true ]; then
+            NGE_USE_SNAPSHOT_DEPENDENCIES=false
+            export ORG_GRADLE_PROJECT_useSnapshotDependencies=false
+          fi
           # Build the engine and merged javadoc before publishing Maven artifacts.
           for attempt in 1 2 3; do
             if ./gradlew -PuseCommitHashAsVersionName=true \
@@ -367,6 +382,7 @@ jobs:
               echo "Publishing release $VERSION"
           fi
           ./gradlew --no-daemon --no-parallel \
+          -PuseSnapshotDependencies=false \
           -PjmeVersionName="$VERSION" \
           publishToSonatype closeAndReleaseSonatypeStagingRepository publishAllPublicationsToDistFolderRepository --info
 
