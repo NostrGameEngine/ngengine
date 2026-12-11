@@ -34,11 +34,11 @@ package org.ngengine.world2d.box2d;
 
 import java.util.logging.Logger;
 
-import org.box2d4j.b2BodyId;
-import org.box2d4j.b2Filter;
-import org.box2d4j.b2ShapeId;
-import org.box2d4j.b2Vec2;
-import org.box2d4j.b2WorldId;
+import org.ngengine.box2d4j.b2BodyId;
+import org.ngengine.box2d4j.b2Filter;
+import org.ngengine.box2d4j.b2ShapeId;
+import org.ngengine.box2d4j.b2Vec2;
+import org.ngengine.box2d4j.b2WorldId;
 import org.ngengine.Components;
 import org.ngengine.components.AbstractComponent;
 import org.ngengine.components.Component;
@@ -69,7 +69,7 @@ import org.ngengine.world2d.tiled.enums.ObjectShape;
 import org.ngengine.world2d.tiled.enums.Orientation;
 import org.ngengine.world2d.tiled.util.CoordinateSystem;
 
-import static org.box2d4j.B2.*;
+import static org.ngengine.box2d4j.B2.*;
 
 public class TiledPhysicsComponent extends AbstractComponent
         implements  LogicFragment, TiledEntityLogicFragment, TiledEntityLifecycleFragment {

@@ -34,10 +34,10 @@ package org.ngengine.world2d.box2d;
 
 import java.util.List;
 
-import org.box2d4j.b2WorldId;
-import org.box2d4j.b2BodyId;
-import org.box2d4j.b2JointId;
-import org.box2d4j.b2ShapeId;
+import org.ngengine.box2d4j.b2WorldId;
+import org.ngengine.box2d4j.b2BodyId;
+import org.ngengine.box2d4j.b2JointId;
+import org.ngengine.box2d4j.b2ShapeId;
 import org.ngengine.Components;
 
 import org.ngengine.world2d.tiled.core.TiledLayer;
@@ -51,7 +51,7 @@ import org.ngengine.world2d.tiled.core.entity.TiledTileEntity;
 import org.ngengine.world2d.tiled.core.tileset.Tile;
 import org.ngengine.world2d.tiled.enums.ObjectShape;
 
-import static org.box2d4j.B2.b2World_IsValid;
+import static org.ngengine.box2d4j.B2.b2World_IsValid;
 
 public class Box2dHelper {
     public static boolean sameBody(b2BodyId first, b2BodyId second) {

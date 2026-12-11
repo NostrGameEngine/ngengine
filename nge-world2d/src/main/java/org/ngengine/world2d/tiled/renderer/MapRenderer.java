@@ -86,7 +86,7 @@ import java.util.logging.Logger;
 import org.ngengine.world2d.tiled.animation.AnimatedTileControl;
 import org.ngengine.world2d.tiled.components.TiledComponentManager;
 
-import org.box2d4j.b2Vec2;
+import org.ngengine.box2d4j.b2Vec2;
 import org.ngengine.components.ComponentManager;
 import org.ngengine.components.ComponentManagerProvider;
 import org.ngengine.platform.NGEPlatform;

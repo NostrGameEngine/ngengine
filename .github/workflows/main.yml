@@ -327,13 +327,16 @@ jobs:
               -PuseSnapshotDependencies="$NGE_USE_SNAPSHOT_DEPENDENCIES" \
               --console=plain --stacktrace
             fi
-            ./gradlew --no-daemon configureVersionInfo \
+            ./gradlew --no-daemon \
               -PjmeVersionName="$VERSION" \
               build mergedJavadoc
           fi
 
       - name: Publish Snapshot
-        if: matrix.deploy == true && steps.publication.outputs.allowed == 'true' && (github.event_name != 'release' || github.event.release.prerelease == true)
+        if: >-
+          matrix.deploy == true && steps.publication.outputs.allowed == 'true' &&
+          (github.event_name == 'release' && github.event.release.prerelease == true ||
+           github.event_name == 'push' && vars.NGE_PUBLISH_SNAPSHOTS == 'true')
         env:
           SONATYPE_USERNAME: ${{ secrets.SONATYPE_USERNAME }}
           SONATYPE_PASSWORD: ${{ secrets.SONATYPE_PASSWORD }}
@@ -346,7 +349,7 @@ jobs:
               export VERSION="${VERSION}rc-SNAPSHOT"
               echo "Publishing snapshot $VERSION"
           fi
-          ./gradlew --no-daemon --no-parallel configureVersionInfo \
+          ./gradlew --no-daemon --no-parallel \
           -PjmeVersionName="$VERSION" \
            publishToSonatype publishAllPublicationsToDistFolderRepository --info
 
@@ -363,7 +366,7 @@ jobs:
               export VERSION=${GITHUB_REF#refs/tags/}
               echo "Publishing release $VERSION"
           fi
-          ./gradlew --no-daemon --no-parallel  configureVersionInfo \
+          ./gradlew --no-daemon --no-parallel \
           -PjmeVersionName="$VERSION" \
           publishToSonatype closeAndReleaseSonatypeStagingRepository publishAllPublicationsToDistFolderRepository --info
 

@@ -44,9 +44,9 @@ import java.util.WeakHashMap;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
-import org.box2d4j.b2BodyId;
-import org.box2d4j.b2JointId;
-import org.box2d4j.b2WorldId;
+import org.ngengine.box2d4j.b2BodyId;
+import org.ngengine.box2d4j.b2JointId;
+import org.ngengine.box2d4j.b2WorldId;
 import org.ngengine.components.ComponentManager;
 import org.ngengine.components.ComponentManagerProvider;
 
@@ -60,10 +60,10 @@ import org.ngengine.world2d.tiled.util.CoordinateSystem;
 import org.ngengine.world2d.tiled.util.TiledCoordinateSystem;
 import jakarta.annotation.Nullable;
 
-import static org.box2d4j.B2.b2Body_IsValid;
-import static org.box2d4j.B2.b2DestroyBody;
-import static org.box2d4j.B2.b2DestroyJoint;
-import static org.box2d4j.B2.b2Joint_IsValid;
+import static org.ngengine.box2d4j.B2.b2Body_IsValid;
+import static org.ngengine.box2d4j.B2.b2DestroyBody;
+import static org.ngengine.box2d4j.B2.b2DestroyJoint;
+import static org.ngengine.box2d4j.B2.b2Joint_IsValid;
 
 /**
  * A tiled world instance, contains everything needed to render the world, its 

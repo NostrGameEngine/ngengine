@@ -47,6 +47,7 @@ import java.nio.file.attribute.AclFileAttributeView;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.util.Collections;
 import java.util.Locale;
+import java.util.stream.Stream;
 import com.jme3.nativebootstrap.common.OperatingSystem;
 import com.jme3.nativebootstrap.directories.NativeDirectories;
 import static org.junit.jupiter.api.Assertions.*;
@@ -94,7 +95,17 @@ class NativeLibraryExtractionTest {
     void refusesFilesystemsWithoutPrivatePermissions() throws Exception {
         URI zip = URI.create("jar:" + root.resolve("unsupported.zip").toUri());
         try (FileSystem fs = FileSystems.newFileSystem(zip, Collections.singletonMap("create", "true"))) {
-            assertThrows(UncheckedIOException.class, () -> createDirectory(fs.getPath("/")));
+            Path zipRoot = fs.getPath("/");
+            if (JmeSystem.getPlatform().getOs() == Platform.Os.Windows) {
+                // Native Bootstrap's Windows ACL path requires a File; ZipFS rejects that conversion.
+                assertThrows(UnsupportedOperationException.class, () -> createDirectory(zipRoot));
+            } else {
+                assertThrows(UncheckedIOException.class, () -> createDirectory(zipRoot));
+            }
+            try (Stream<Path> entries = Files.walk(zipRoot)) {
+                // A failed permission check may leave an empty candidate, but cannot extract a file.
+                assertFalse(entries.anyMatch(Files::isRegularFile), "No native file may be extracted into ZipFS");
+            }
         }
     }
 

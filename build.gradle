@@ -25,7 +25,7 @@ plugins {
     id 'org.ngengine.nativeimage' apply false
 }
 apply from: file('version.gradle')
-ext.teaVmVersion = findProperty('teaVmVersion') ?: libs.versions.teavm.get()
+ext.teaVmVersion = findProperty('teaVmVersion') ?: libs.versions.mokavm.get()
 
 if(System.getenv("SONATYPE_USERNAME") || project.findProperty("sonatypeUsername")){
     nexusPublishing {
@@ -325,6 +325,10 @@ def includedPluginPublishTaskPath = { String taskName ->
             return ':publishToSonatype'
         case 'closeSonatypeStagingRepository':
         case 'closeStagingRepositories':
+        case 'releaseSonatypeStagingRepository':
+        case 'releaseStagingRepositories':
+        case 'closeAndReleaseSonatypeStagingRepository':
+        case 'closeAndReleaseStagingRepositories':
             return ":${taskName}"
         default:
             return null
@@ -363,9 +367,13 @@ subprojects {
 
 gradle.projectsEvaluated {
     [
-            publishToSonatype             : ':publishToSonatype',
-            closeSonatypeStagingRepository: ':closeSonatypeStagingRepository',
-            closeStagingRepositories      : ':closeStagingRepositories'
+            publishToSonatype                       : ':publishToSonatype',
+            closeSonatypeStagingRepository          : ':closeSonatypeStagingRepository',
+            closeStagingRepositories               : ':closeStagingRepositories',
+            releaseSonatypeStagingRepository        : ':releaseSonatypeStagingRepository',
+            releaseStagingRepositories             : ':releaseStagingRepositories',
+            closeAndReleaseSonatypeStagingRepository: ':closeAndReleaseSonatypeStagingRepository',
+            closeAndReleaseStagingRepositories      : ':closeAndReleaseStagingRepositories'
     ].each { rootTaskName, includedTaskPath ->
         def rootTask = tasks.findByName(rootTaskName)
         if (rootTask != null) {

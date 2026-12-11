@@ -32,8 +32,8 @@
 
 package org.ngengine.world2d.tiled.components;
 
-import org.box2d4j.b2ContactBeginTouchEvent;
-import org.box2d4j.b2ContactEndTouchEvent;
+import org.ngengine.box2d4j.b2ContactBeginTouchEvent;
+import org.ngengine.box2d4j.b2ContactEndTouchEvent;
 import org.ngengine.components.Component;
 import org.ngengine.components.ComponentManager;
 import org.ngengine.runner.MainThreadRunner;
