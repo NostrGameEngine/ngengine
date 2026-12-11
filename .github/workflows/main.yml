@@ -241,46 +241,25 @@ jobs:
       - name: Build Engine
         shell: bash
         run: |
-          # Normal build plus ZIP distribution and merged javadoc
           ./gradlew -PuseCommitHashAsVersionName=true -PskipPrebuildLibraries=true \
           -x checkstyleMain -x checkstyleTest \
           build mergedJavadoc
 
-          if [ "${{ matrix.deploy }}" = "true" ];
-          then
-            # We are going to need "zip"
-            sudo apt-get update
-            sudo apt-get install -y zip
-
-            # We prepare the release for deploy
-            mkdir -p ./dist/release/
-            mv build/distributions/*.zip dist/release/
-
-            # Install maven artifacts to ./dist/maven and sign them if possible
-            if [ "${{ secrets.SIGNING_PASSWORD }}" = "" ];
-            then
-              echo "Configure the following secrets to enable signing:"
-              echo "SIGNING_KEY, SIGNING_PASSWORD"
-
-              ./gradlew publishMavenPublicationToDistRepository \
-              -PskipPrebuildLibraries=true -PuseCommitHashAsVersionName=true \
-              --console=plain --stacktrace
-            else
-              ./gradlew publishMavenPublicationToDistRepository \
-              -PsigningKey='${{ secrets.SIGNING_KEY }}' \
-              -PsigningPassword='${{ secrets.SIGNING_PASSWORD }}' \
-              -PskipPrebuildLibraries=true -PuseCommitHashAsVersionName=true \
-              --console=plain --stacktrace
-            fi
-            ./gradlew --no-daemon configureVersionInfo \
-              -PjmeVersionName="$VERSION" \
-              -PskipPrebuildLibraries=true \
-              build mergedJavadoc
+      - name: Stage unsigned CI Maven artifacts
+        if: matrix.deploy == true && github.event_name != 'release'
+        shell: bash
+        run: |
+          ./gradlew -PuseCommitHashAsVersionName=true -PskipPrebuildLibraries=true \
+            publishAllPublicationsToDistFolderRepository
 
       - name: "Create merged native zip"
         if: matrix.deploy == true
         shell: bash
         run: |
+          if ! command -v zip >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y zip
+          fi
           cdir="$PWD"
           cd "build/native"
           zip -r "$cdir/dist/merged-natives.zip" *
