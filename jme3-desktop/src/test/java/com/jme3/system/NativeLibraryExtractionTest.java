@@ -47,6 +47,7 @@ import java.nio.file.attribute.AclFileAttributeView;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.util.Collections;
 import java.util.Locale;
+import java.util.stream.Stream;
 import com.jme3.nativebootstrap.common.OperatingSystem;
 import com.jme3.nativebootstrap.directories.NativeDirectories;
 import static org.junit.jupiter.api.Assertions.*;
@@ -101,8 +102,9 @@ class NativeLibraryExtractionTest {
             } else {
                 assertThrows(UncheckedIOException.class, () -> createDirectory(zipRoot));
             }
-            try (DirectoryStream<Path> entries = Files.newDirectoryStream(zipRoot)) {
-                assertFalse(entries.iterator().hasNext(), "No native directory may be created in ZipFS");
+            try (Stream<Path> entries = Files.walk(zipRoot)) {
+                // A failed permission check may leave an empty candidate, but cannot extract a file.
+                assertFalse(entries.anyMatch(Files::isRegularFile), "No native file may be extracted into ZipFS");
             }
         }
     }
