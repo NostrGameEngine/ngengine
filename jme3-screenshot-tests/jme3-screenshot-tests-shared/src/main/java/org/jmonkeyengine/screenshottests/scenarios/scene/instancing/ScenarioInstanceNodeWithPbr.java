@@ -88,6 +88,9 @@ public class ScenarioInstanceNodeWithPbr {
 
             private Material createPbrMaterial(Application app, ColorRGBA color) {
                 Material mat = new Material(app.getAssetManager(), "Common/MatDefs/Light/PBRLighting.j3md");
+                // This fixture checks the direct light on the moving instance, not the environment fallback.
+                mat.clearParam("MatCapMap");
+                mat.clearParam("MatCapMetalMap");
                 mat.setColor("BaseColor", color);
                 mat.setFloat("Roughness", 0.8f);
                 mat.setFloat("Metallic", 0.1f);

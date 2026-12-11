@@ -188,6 +188,10 @@ public final class ScenarioPBRSunlight {
         });
 
         Material material = new Material(assets, "Common/MatDefs/Light/PBRLighting.j3md");
+        // Isolate directional sunlight from NGE's default MatCap fallback.
+        // With no probes that fallback contributes even at MatCapIntensity = 0.
+        material.clearParam("MatCapMap");
+        material.clearParam("MatCapMetalMap");
         material.setColor("BaseColor", new ColorRGBA(0.8f, 0.35f, 0.12f, 1));
         material.setFloat("Metallic", 0);
         material.setFloat("Roughness", 0.8f);

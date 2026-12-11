@@ -240,6 +240,9 @@ public class TestPbrSunExposure {
 
     private static Material lightingMaterial(AssetManager assets, String input, Texture2D map) {
         Material material = new Material(assets, "Common/MatDefs/Light/PBRLighting.j3md");
+        // Measure the supplied light and probe without the engine's no-probe MatCap fallback.
+        material.clearParam("MatCapMap");
+        material.clearParam("MatCapMetalMap");
         material.setColor("BaseColor", new ColorRGBA(0.8f, 0.8f, 0.8f, 1));
         material.setFloat("Metallic", 0);
         material.setFloat("Roughness", 1);
