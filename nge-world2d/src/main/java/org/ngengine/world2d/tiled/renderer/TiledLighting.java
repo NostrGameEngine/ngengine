@@ -3,6 +3,7 @@ package org.ngengine.world2d.tiled.renderer;
 import com.jme3.math.ColorRGBA;
 import com.jme3.math.Vector2f;
 import com.jme3.math.Vector4f;
+import com.jme3.renderer.Renderer;
 import com.jme3.texture.Image;
 import com.jme3.texture.Texture;
 import com.jme3.texture.Texture2D;
@@ -38,8 +39,13 @@ final class TiledLighting {
     private final Vector4f rect;
     private final ByteBuffer texels;
     private final Texture2D texture;
+    private ByteBuffer patchTexels;
+    private Image patchImage;
     private final float[] light;
     private final float[] shade;
+    private final float xStep;
+    private final float yStep;
+    private int dirtyLeft, dirtyTop, dirtyRight, dirtyBottom;
     private List<Emitter> previous = List.of();
     private final List<Emitter> current = new ArrayList<>();
     private final Map<TiledTileLayer, TileEmitters> tileEmitters = new IdentityHashMap<>();
@@ -51,6 +57,8 @@ final class TiledLighting {
         float scale = MASK_LIMIT / Math.max(width, height);
         columns = Math.max(1, Math.round(width * scale));
         rows = Math.max(1, Math.round(height * scale));
+        xStep = 1f / (rect.z * columns);
+        yStep = 1f / (rect.w * rows);
         texels = BufferUtils.createByteBuffer(columns * rows * 4);
         light = new float[columns * rows * 3];
         shade = new float[columns * rows];
@@ -100,6 +108,10 @@ final class TiledLighting {
     }
 
     void update(TiledMap map, CoordinateSystem coords, Function<TiledLayer, Vector2f> offset) {
+        update(map, coords, offset, null);
+    }
+
+    void update(TiledMap map, CoordinateSystem coords, Function<TiledLayer, Vector2f> offset, Renderer renderer) {
         current.clear();
         for (TiledLayer layer : map.getLayersFlat()) {
             if (!visible(layer)) continue;
@@ -137,22 +149,84 @@ final class TiledLighting {
         }
         float ambient = clamp(number(map.getProperty("light.ambient"), .72f));
         if (ambient == previousAmbient && current.equals(previous)) return;
+        if (ambient != previousAmbient || current.size() != previous.size()) {
+            dirtyLeft = dirtyTop = 0;
+            dirtyRight = columns;
+            dirtyBottom = rows;
+        } else {
+            dirtyLeft = columns;
+            dirtyTop = rows;
+            dirtyRight = dirtyBottom = 0;
+            for (int i = 0; i < current.size(); ++i) {
+                Emitter old = previous.get(i);
+                Emitter updated = current.get(i);
+                if (!old.equals(updated)) {
+                    dirty(old);
+                    dirty(updated);
+                }
+            }
+        }
         previousAmbient = ambient;
         previous = new ArrayList<>(current);
-        Arrays.fill(light, ambient);
-        Arrays.fill(shade, 1f);
+        if (dirtyLeft >= dirtyRight || dirtyTop >= dirtyBottom) return;
+        for (int y = dirtyTop; y < dirtyBottom; ++y) {
+            int from = y * columns + dirtyLeft;
+            int to = y * columns + dirtyRight;
+            Arrays.fill(light, from * 3, to * 3, ambient);
+            Arrays.fill(shade, from, to, 1f);
+        }
         for (Emitter emitter : current) {
             stamp(emitter);
         }
-        for (int i = 0; i < shade.length; i++) {
-            int pixel = i * 4;
-            int rgb = i * 3;
-            texels.put(pixel, encode(light[rgb] * shade[i]));
-            texels.put(pixel + 1, encode(light[rgb + 1] * shade[i]));
-            texels.put(pixel + 2, encode(light[rgb + 2] * shade[i]));
-            texels.put(pixel + 3, (byte) 255);
+        int left = columns, top = rows, right = 0, bottom = 0;
+        for (int y = dirtyTop; y < dirtyBottom; ++y) {
+            int end = y * columns + dirtyRight;
+            for (int i = y * columns + dirtyLeft; i < end; i++) {
+                int pixel = i * 4;
+                int rgb = i * 3;
+                byte r = encode(light[rgb] * shade[i]);
+                byte g = encode(light[rgb + 1] * shade[i]);
+                byte b = encode(light[rgb + 2] * shade[i]);
+                if (r != texels.get(pixel) || g != texels.get(pixel + 1)
+                        || b != texels.get(pixel + 2) || texels.get(pixel + 3) != (byte) 255) {
+                    texels.put(pixel, r);
+                    texels.put(pixel + 1, g);
+                    texels.put(pixel + 2, b);
+                    texels.put(pixel + 3, (byte) 255);
+                    int x = i - y * columns;
+                    left = Math.min(left, x);
+                    right = Math.max(right, x + 1);
+                    top = Math.min(top, y);
+                    bottom = Math.max(bottom, y + 1);
+                }
+            }
         }
-        texture.getImage().setUpdateNeeded();
+        if (left >= right || top >= bottom) return;
+        Image image = texture.getImage();
+        int width = right - left, height = bottom - top;
+        if (renderer == null || image.getId() == -1 || image.isUpdateNeeded() || width * height * 2 >= columns * rows) {
+            image.setUpdateNeeded();
+            return;
+        }
+
+        // Pack only the changed rectangle: passing the full image with a row
+        // stride would still copy its remaining bytes across the web bridge.
+        if (patchTexels == null) {
+            patchTexels = BufferUtils.createByteBuffer(texels.capacity() / 2);
+            patchImage = new Image(Image.Format.RGBA8, 1, 1, patchTexels, ColorSpace.Linear);
+        }
+        patchTexels.clear();
+        ByteBuffer source = texels.duplicate();
+        for (int y = top; y < bottom; y++) {
+            int row = (y * columns + left) * 4;
+            source.limit(row + width * 4).position(row);
+            patchTexels.put(source);
+        }
+        patchTexels.flip();
+        patchImage.setWidth(width);
+        patchImage.setHeight(height);
+        patchImage.setData(patchTexels.slice());
+        renderer.modifyTexture(texture, patchImage, left, top);
     }
 
     private static boolean visible(TiledLayer layer) {
@@ -195,19 +269,40 @@ final class TiledLighting {
         }
     }
 
+    // Both footprints matter: the previous one must be erased when a light moves.
+    private void dirty(Emitter emitter) {
+        if (emitter.kind == DIRECTIONAL) {
+            dirtyLeft = dirtyTop = 0;
+            dirtyRight = columns;
+            dirtyBottom = rows;
+        } else {
+            float radius = emitter.values[2];
+            float yRadius = radius * emitter.values[3];
+            float x = emitter.values[0], y = emitter.values[1];
+            int left = Math.max(0, (int) ((x - radius - rect.x) / xStep));
+            int top = Math.max(0, (int) ((y - yRadius - rect.y) / yStep));
+            int right = Math.min(columns, 1 + (int) ((x + radius - rect.x) / xStep));
+            int bottom = Math.min(rows, 1 + (int) ((y + yRadius - rect.y) / yStep));
+            if (left < right && top < bottom) {
+                dirtyLeft = Math.min(dirtyLeft, left);
+                dirtyTop = Math.min(dirtyTop, top);
+                dirtyRight = Math.max(dirtyRight, right);
+                dirtyBottom = Math.max(dirtyBottom, bottom);
+            }
+        }
+    }
+
     private void stamp(Emitter emitter) {
-        float xStep = 1f / (rect.z * columns);
-        float yStep = 1f / (rect.w * rows);
         float radius = emitter.values[2];
         float yRadius = radius * emitter.values[3];
         if (radius <= 0f || yRadius <= 0f) return;
         boolean global = emitter.kind == DIRECTIONAL;
         float originX = emitter.values[0];
         float originY = emitter.values[1];
-        int startX = global ? 0 : Math.max(0, (int) ((originX - radius - rect.x) / xStep));
-        int startY = global ? 0 : Math.max(0, (int) ((originY - yRadius - rect.y) / yStep));
-        int endX = global ? columns : Math.min(columns, 1 + (int) ((originX + radius - rect.x) / xStep));
-        int endY = global ? rows : Math.min(rows, 1 + (int) ((originY + yRadius - rect.y) / yStep));
+        int startX = global ? dirtyLeft : Math.max(dirtyLeft, (int) ((originX - radius - rect.x) / xStep));
+        int startY = global ? dirtyTop : Math.max(dirtyTop, (int) ((originY - yRadius - rect.y) / yStep));
+        int endX = global ? dirtyRight : Math.min(dirtyRight, 1 + (int) ((originX + radius - rect.x) / xStep));
+        int endY = global ? dirtyBottom : Math.min(dirtyBottom, 1 + (int) ((originY + yRadius - rect.y) / yStep));
         for (int y = startY; y < endY; y++) {
             float dy = (rect.y + (y + .5f) * yStep - originY) / yRadius;
             for (int x = startX; x < endX; x++) {

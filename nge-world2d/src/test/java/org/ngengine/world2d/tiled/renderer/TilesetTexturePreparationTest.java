@@ -63,6 +63,7 @@ import org.ngengine.world2d.tiled.core.entity.TiledObjectEntity;
 import org.ngengine.world2d.tiled.core.tileset.Tile;
 import org.ngengine.world2d.tiled.core.tileset.Tileset;
 import org.ngengine.world2d.tiled.renderer.factory.DefaultMaterialFactory;
+import org.ngengine.world2d.tiled.renderer.factory.DefaultSpriteFactory;
 
 public class TilesetTexturePreparationTest {
 
@@ -115,11 +116,32 @@ public class TilesetTexturePreparationTest {
         tileset.addTile(new Tile(0, 0, 4, 4));
         tileset.addTile(new Tile(0, 4, 4, 4));
 
-        InstancedTilesetSource source = renderer().getPreferredTilesetSource(tileset);
+        MapRenderer renderer = renderer();
+        InstancedTilesetSource source = renderer.getPreferredTilesetSource(tileset);
 
         assertTrue(source.arrayBased);
         assertEquals(0, fallbackLoads.get());
         assertNull(source.texture);
+
+        AssetManager assets = JmeSystem.newAssetManager(
+                TilesetTexturePreparationTest.class.getResource("/com/jme3/asset/Desktop.cfg"));
+        DefaultMaterialFactory materials = new DefaultMaterialFactory(assets);
+        renderer.setSpriteFactory(new DefaultSpriteFactory(null, materials));
+        Material preview = materials.newMaterial();
+
+        renderer.applyTileMaterial(preview, tileset.getTile(1));
+
+        assertSame(source.textureArray, preview.getParam(MaterialConst.COLOR_ARRAY).getValue());
+        assertEquals(1f, preview.getParam(MaterialConst.TILE_LAYER).getValue());
+        assertNull(preview.getParam(MaterialConst.COLOR_MAP));
+        assertEquals(0, fallbackLoads.get(), "The placement preview must not decode the original atlas");
+
+        renderer.setPreferTextureArraysForTilesets(false);
+        renderer.applyTileMaterial(preview, tileset.getTile(1));
+
+        assertNull(preview.getParam(MaterialConst.COLOR_ARRAY));
+        assertEquals(1, fallbackLoads.get());
+        assertSame(image.getTexture(), preview.getParam(MaterialConst.COLOR_MAP).getValue());
     }
 
     @Test

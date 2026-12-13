@@ -56,12 +56,19 @@ import org.ngengine.world2d.tiled.core.TiledBase;
 import org.ngengine.world2d.tiled.core.TiledEntity;
 import org.ngengine.world2d.tiled.core.TiledMap;
 import org.ngengine.world2d.tiled.core.entity.TiledObjectEntity;
+import org.ngengine.world2d.tiled.core.tileset.Tile;
+import org.ngengine.world2d.tiled.renderer.TiledSpatialObjectNode;
 import org.ngengine.world2d.tiled.core.entity.TiledTileEntity;
 import org.ngengine.world2d.tiled.renderer.MapRenderer;
 import org.ngengine.world2d.tiled.util.CoordinateSystem;
 import jakarta.annotation.Nullable;
 
 public class TiledComponentManager extends AbstractComponentManager {
+    private TiledModelComponent model;
+    private int modelPropertiesVersion = -1;
+    private Tile modelTile;
+
+    public TiledModelComponent getModelComponent() { return model; }
     private TiledMap map;
     private TiledLayer layer;
     private TiledEntity entry;
@@ -211,6 +218,23 @@ public class TiledComponentManager extends AbstractComponentManager {
         this.map = map;
         this.layer = layer;
         this.entry = entry;
+        if (entry instanceof TiledObjectEntity) {
+            TiledObjectEntity object = (TiledObjectEntity) entry;
+            if (modelPropertiesVersion != object.getPropertiesUpdateId() || modelTile != object.getTile()) {
+                modelPropertiesVersion = object.getPropertiesUpdateId();
+                modelTile = object.getTile();
+                String path = TiledSpatialObjectNode.spatialPath(object);
+                if (model != null && !model.getPath().equals(path)) {
+                    removeComponent(model);
+                    model = null;
+                }
+                if (model == null && path != null) {
+                    model = new TiledModelComponent(path, getAllComponents());
+                    addComponent(model);
+                    enableComponent(model);
+                }
+            }
+        }
         this.onUpdate(tpf);
     }
 

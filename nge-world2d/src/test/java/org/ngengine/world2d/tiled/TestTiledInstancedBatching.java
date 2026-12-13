@@ -39,14 +39,19 @@ import com.jme3.asset.AssetManager;
 import com.jme3.asset.DesktopAssetManager;
 import com.jme3.asset.plugins.ClasspathLocator;
 import com.jme3.material.MatParamOverride;
+import com.jme3.material.Material;
 import com.jme3.material.RenderState;
 import com.jme3.renderer.Camera.FrustumIntersect;
 import com.jme3.material.plugins.J3MLoader;
+import com.jme3.math.ColorRGBA;
 import com.jme3.math.Vector2f;
 import com.jme3.math.Vector3f;
 import com.jme3.renderer.Camera;
 import com.jme3.renderer.Caps;
+import com.jme3.renderer.RenderManager;
 import com.jme3.renderer.ViewPort;
+import com.jme3.shader.Shader;
+import com.jme3.system.NullRenderer;
 import com.jme3.scene.Geometry;
 import com.jme3.scene.Node;
 import com.jme3.scene.Spatial;
@@ -101,6 +106,28 @@ class TestTiledInstancedBatching {
         assetManager.registerLoader(GLSLLoader.class, "vert", "frag", "geom", "tsctrl", "tseval", "glsl", "glsllib");
         assetManager.registerLoader(AWTLoader.class, "jpg", "bmp", "gif", "png", "jpeg");
         assetManager.registerLoader(TmxLoader.class, "tmx", "tsx", "tx");
+    }
+
+    @Test void focusTintAndLayerFadesReuseTheSameTileShaderVariant() {
+        Shader[] submitted = new Shader[1];
+        RenderManager renderer = new RenderManager(new NullRenderer() {
+            @Override
+            public void setShader(Shader shader) {
+                submitted[0] = shader;
+            }
+        });
+        Material material = new Material(assetManager, MaterialConst.TILED_J3MD);
+        material.preload(renderer, null);
+        Shader original = submitted[0];
+        assertNotNull(original);
+        assertEquals(ColorRGBA.White, material.getParam("Color").getValue());
+        material.setColor("Color", ColorRGBA.Red);
+        material.setFloat("HueShift", 0.1f);
+        material.setFloat("Opacity", 0.45f);
+        material.setFloat("LayerOpacity", 0.88f);
+        material.preload(renderer, null);
+        assertSame(original, submitted[0]);
+        assertEquals(ColorRGBA.Red, material.getParam("Color").getValue());
     }
 
     @Test void rendererAppliesLayerOffsetAndParallaxToLayerNode() {

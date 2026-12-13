@@ -12,21 +12,11 @@ uniform vec4 m_TransColor;
 uniform vec4 m_TintColor;
 #endif
 
-#ifdef HAS_HUE_SHIFT
+// These values change at runtime (tint, focus and fades), not shader variants.
 uniform float m_HueShift;
-#endif
-
-#ifdef HAS_COLOR
 uniform vec4 m_Color;
-#endif
-
-#ifdef HAS_OPACITY
 uniform float m_Opacity;
-#endif
-
-#ifdef HAS_LAYER_OPACITY
 uniform float m_LayerOpacity;
-#endif
 
 #ifdef USE_TILE_ALPHA_OCCLUSION
 uniform float m_TileAlphaOcclusionStrength;
@@ -415,27 +405,17 @@ void main(){
     #endif
 #endif
 
-    #ifdef HAS_COLOR
     color *= m_Color;
-    #endif
 
     #if defined(USE_TINT_COLOR) && defined(HAS_TINT_COLOR)
     color *= m_TintColor;
     #endif
 
-    #ifdef HAS_HUE_SHIFT
     if (abs(m_HueShift) > 0.0001) {
         color.rgb = hueShift(color.rgb, m_HueShift);
     }
-    #endif
 
-    #ifdef HAS_LAYER_OPACITY
-    color.a *= m_LayerOpacity;
-    #endif
-
-    #ifdef HAS_OPACITY
-    color.a *= m_Opacity;
-    #endif
+    color.a *= m_LayerOpacity * m_Opacity;
 
 #ifdef HAS_LIGHT_MASK
     float lightingMode = m_TileLightingMode;

@@ -49,6 +49,7 @@ import com.jme3.math.Vector3f;
 import com.jme3.math.Vector4f;
 import com.jme3.renderer.Camera;
 import com.jme3.renderer.Caps;
+import com.jme3.renderer.Renderer;
 import com.jme3.renderer.ViewPort;
 import com.jme3.renderer.queue.RenderQueue;
 import com.jme3.scene.Geometry;
@@ -391,6 +392,11 @@ public abstract class MapRenderer {
         return geo;
     };
 
+    private boolean componentModels;
+    private final BiFunction<TiledBase, Spatial, Boolean> objectVisualFilter = this::keepObjectVisual;
+    /** Managed worlds have entity loaders; standalone map renderers retain their AssetManager path. */
+    public void setComponentModels(boolean enabled) { componentModels = enabled; }
+
     private BiFunction<TiledLayer, TiledBase, Spatial> objectSpatialGenerator = (layer, base)->{
         TiledObjectEntity obj = (TiledObjectEntity) base;
         MaterialFactory materialFactory = spriteFactory.getMaterialFactory();
@@ -406,7 +412,7 @@ public abstract class MapRenderer {
                 if (assetManager == null) {
                     throw new IllegalStateException("No AssetManager available for tiled object spatial");
                 }
-                Spatial loaded = assetManager.loadModel(spatialPath);
+                Spatial loaded = componentModels ? null : assetManager.loadModel(spatialPath);
                 TiledSpatialObjectNode node = new TiledSpatialObjectNode(obj, spatialPath, loaded);
                 node.setUserData("ngengine.world2d.shape", obj.getShape().ordinal());
                 node.setUserData("ngengine.world2d.gid", obj.getTile()!=null? obj.getTile().getGid() : -1);
@@ -682,7 +688,7 @@ public abstract class MapRenderer {
                 return ref != null? ref.sp : null;
             }
         } else if (layer instanceof TiledObjectLayer){
-            return getTrackedSpatialRef(layerRef, entry, null, MapRenderer::filterByShape).sp;
+            return getTrackedSpatialRef(layerRef, entry, null, objectVisualFilter).sp;
         }
         logger.warning("Cannot get spatial for entry: " + entry.getName()+" in layer: " + layer.getName());
         return null;
@@ -971,6 +977,10 @@ public abstract class MapRenderer {
      * @param pov the point of view supplying scene and GUI viewports
      */
     public void render(Listener listener, float tpf, PovRenderer pov) {
+        render(listener, tpf, pov, null);
+    }
+
+    public void render(Listener listener, float tpf, PovRenderer pov, Renderer renderer) {
         if (tiledMap == null) return;
         renderFrame++;
         instancedRebatchesThisFrame = 0;
@@ -989,7 +999,7 @@ public abstract class MapRenderer {
                 rootNode.addMatParamOverride(new MatParamOverride(VarType.Texture2D, "LightMask", lighting.texture()));
                 rootNode.addMatParamOverride(new MatParamOverride(VarType.Vector4, "LightMaskRect", lighting.rect()));
             }
-            lighting.update(tiledMap, coordinateSystem, this::getLayerRenderOffset);
+            lighting.update(tiledMap, coordinateSystem, this::getLayerRenderOffset, renderer);
         }
         updateBatchDebugOverlay();
     }
@@ -2289,6 +2299,18 @@ public abstract class MapRenderer {
         texture.setMagFilter(Texture.MagFilter.Bilinear);
     }
 
+    /**
+     * Configures a standalone Tiled material to draw a tile from this map.
+     * Overlays and placement previews can share the rendered map's texture
+     * array instead of loading the original tileset atlas.
+     *
+     * @param material a non-instanced Tiled material
+     * @param tile the tile to draw
+     */
+    public void applyTileMaterial(Material material, Tile tile) {
+        applyRenderedTileMaterial(spriteFactory.getMaterialFactory(), material, tile, null);
+    }
+
     void applyRenderedTileMaterial(MaterialFactory materialFactory, Material material,
             Tile logicalTile, Tile renderedTile) {
         Tile visualTile = renderedTile != null ? renderedTile : logicalTile;
@@ -2578,6 +2600,12 @@ public abstract class MapRenderer {
     }
 
 
+    private boolean keepObjectVisual(TiledBase entry, Spatial visual) {
+        return filterByShape(entry, visual) || (componentModels && visual instanceof TiledSpatialObjectNode
+                && entry instanceof TiledObjectEntity
+                && ((TiledSpatialObjectNode) visual).awaitsReplacement((TiledObjectEntity) entry));
+    }
+
     static boolean filterByShape(TiledBase base, Spatial sp) {
         if (base instanceof TiledObjectEntity) {
             TiledObjectEntity obj = (TiledObjectEntity) base;
@@ -2731,10 +2759,21 @@ public abstract class MapRenderer {
                     }
                 }
 
-                RenderRef ref = getTrackedSpatialRef(layerRef, obj, objectSpatialGenerator, MapRenderer::filterByShape);
+                RenderRef ref = getTrackedSpatialRef(layerRef, obj, objectSpatialGenerator, objectVisualFilter);
 
                 Spatial spatial = ref.sp;
-                if (layerUpdateNeeded||ref.isUpdateNeeded(objectUpdateId)) {
+                boolean modelAttached = false;
+                if (componentModels && spatial instanceof TiledSpatialObjectNode) {
+                    TiledSpatialObjectNode node = (TiledSpatialObjectNode) spatial;
+                    if (!node.isReady()) {
+                        var model = obj.getComponentManager().getModelComponent();
+                        if (model != null && node.getSpatialPath().equals(model.getPath()) && model.isReady()) {
+                            node.setContentSpatial(model.instantiate());
+                            modelAttached = true;
+                        }
+                    }
+                }
+                if (modelAttached || layerUpdateNeeded || ref.isUpdateNeeded(objectUpdateId)) {
                     if (obj.isVisible()) {
                         layerNode.attachChild(spatial);
                     } else {

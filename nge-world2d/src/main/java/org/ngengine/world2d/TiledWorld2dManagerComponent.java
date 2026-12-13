@@ -544,7 +544,8 @@ public class TiledWorld2dManagerComponent extends AbstractComponent
                 // Component render callbacks are world-level side effects. Run
                 // them once; TiledGuiUpdater fans GUI fragments out to every
                 // registered POV during that first callback pass.
-                target.render(notifyComponents ? map.getRenderListener() : EMPTY_RENDER_LISTENER, tpf);
+                target.render(notifyComponents ? map.getRenderListener() : EMPTY_RENDER_LISTENER, tpf,
+                        renderManager.getRenderer());
                 notifyComponents = false;
             }
             activeRenderTargets.clear();

@@ -99,6 +99,9 @@ public class TiledSpatialObjectNode extends Node {
         return contentSpatial;
     }
 
+    /** False while a managed tile is waiting for its decoded and preloaded model. */
+    public boolean isReady() { return contentSpatial != null; }
+
     public void setContentSpatial(Spatial contentSpatial) {
         spatialParent.detachAllChildren();
         this.contentSpatial = contentSpatial;
@@ -110,6 +113,15 @@ public class TiledSpatialObjectNode extends Node {
 
     public boolean matches(TiledObjectEntity object) {
         return this.object == object && samePath(spatialPath, spatialPath(object));
+    }
+
+    /** Keep a mounted rig visible until its replacement can be attached in the same render pass. */
+    boolean awaitsReplacement(TiledObjectEntity entity) {
+        if (entity != object || !isReady()) return false;
+        String path = spatialPath(entity);
+        if (path == null || path.equals(spatialPath)) return false;
+        var next = entity.getComponentManager().getModelComponent();
+        return next == null || !path.equals(next.getPath()) || !next.isReady();
     }
 
     public void configure(TiledMap map, float sortY, float sortOrder) {

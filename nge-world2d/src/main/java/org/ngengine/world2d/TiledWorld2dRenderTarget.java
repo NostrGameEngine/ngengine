@@ -34,6 +34,7 @@ package org.ngengine.world2d;
 
 import java.lang.ref.WeakReference;
 
+import com.jme3.renderer.Renderer;
 import com.jme3.renderer.ViewPort;
 import com.jme3.renderer.queue.RenderQueue;
 import com.jme3.bounding.BoundingBox;
@@ -78,6 +79,7 @@ public class TiledWorld2dRenderTarget {
         this.worldGuiNode.setQueueBucket(RenderQueue.Bucket.Gui);
         this.renderer = MapRenderer.create(map, ppm, mapNode, coordinateSystem);
         this.renderer.setSpriteFactory(spriteFactory);
+        this.renderer.setComponentModels(true);
     }
 
     /**
@@ -151,12 +153,12 @@ public class TiledWorld2dRenderTarget {
         return 32f;
     }
 
-    void render(MapRenderer.Listener listener, float tpf) {
+    void render(MapRenderer.Listener listener, float tpf, Renderer gpu) {
         PovRenderer livePov = pov.get();
         if (livePov == null) {
             return;
         }
-        renderer.render(listener, tpf, livePov);
+        renderer.render(listener, tpf, livePov, gpu);
     }
 
     void syncViewPorts() {

@@ -41,6 +41,12 @@ import com.jme3.scene.Spatial;
 import org.ngengine.world2d.tiled.core.TiledBase;
 
 public interface TiledEntityRenderFragment extends Fragment {
+    /**
+     * Configure the detached model before its GPU preload, e.g. lights and material overrides.
+     * Runs on the asset loader; only touch the supplied scene graph, not live world state.
+     */
+    default void prepareTiledModel(Spatial model) {}
+
       public void onTiledEntryRender(
         ComponentManager mng, 
         TiledBase entry,

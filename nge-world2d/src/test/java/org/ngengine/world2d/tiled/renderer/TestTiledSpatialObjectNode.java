@@ -36,8 +36,11 @@ class TestTiledSpatialObjectNode {
         assertTrue(MapRenderer.filterByShape(object, node));
         object.putProperty("model.path", "Models/Other.gltf");
         assertFalse(MapRenderer.filterByShape(object, node));
+        assertTrue(node.awaitsReplacement(object));
+        assertFalse(new TiledSpatialObjectNode(object, "Models/Character.gltf", null).awaitsReplacement(object));
         object.putProperty("model.path", null);
         assertFalse(MapRenderer.filterByShape(object, node));
+        assertFalse(node.awaitsReplacement(object));
     }
 
     @Test
@@ -51,12 +54,17 @@ class TestTiledSpatialObjectNode {
     }
 
     @Test
-    void objectSpatialPropertyDoesNotMountComponent() {
+    void modelPlaceholderUsesTheAuthoredPathBeforeContentIsReady() {
         TiledObjectEntity object = new TiledObjectEntity(BigInteger.ONE, 0, 0, 16, 16);
         object.putProperty("model.path", "Models/Test.j3o");
 
         assertTrue(TiledSpatialObjectNode.hasSpatial(object));
         assertEquals("Models/Test.j3o", TiledSpatialObjectNode.spatialPath(object));
+        TiledSpatialObjectNode node = new TiledSpatialObjectNode(object, "Models/Test.j3o", null);
+        assertFalse(node.isReady());
+        assertTrue(MapRenderer.filterByShape(object, node));
+        node.setContentSpatial(new Node());
+        assertTrue(node.isReady());
     }
 
     @Test

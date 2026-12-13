@@ -13,7 +13,7 @@ MaterialDef Tiled {
         TextureArray ColorArray1
         TextureArray ColorArray2
         TextureArray ColorArray3
-        Color Color
+        Color Color : 1.0 1.0 1.0 1.0
         Color TransColor
         Boolean UseTintColor : true
         Color TintColor : 1.0 1.0 1.0 1.0
@@ -72,16 +72,12 @@ MaterialDef Tiled {
             HAS_COLOR_ARRAY1 : ColorArray1
             HAS_COLOR_ARRAY2 : ColorArray2
             HAS_COLOR_ARRAY3 : ColorArray3
-            HAS_COLOR : Color
             HAS_TRANS_COLOR: TransColor
             USE_TINT_COLOR: UseTintColor
             HAS_TINT_COLOR: TintColor
-            HAS_HUE_SHIFT: HueShift
             USE_TILESET_IMAGE: UseTilesetImage
             INSTANCING: UseInstancing
             USE_TILE_POSITION: TilePosition
-            HAS_OPACITY : Opacity
-            HAS_LAYER_OPACITY : LayerOpacity
             USE_TILE_ALPHA_OCCLUSION : UseTileAlphaOcclusion
             HAS_LIGHT_MASK : LightMask
         }
