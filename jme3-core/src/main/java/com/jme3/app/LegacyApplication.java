@@ -905,7 +905,11 @@ public class LegacyApplication implements Application, SystemListener {
      */
     @Override
     public void destroy() {
-        stateManager.cleanup();
+        try {
+            stateManager.cleanup();
+        } finally {
+            if (renderManager != null) renderManager.cleanupPreloads();
+        }
 
         destroyInput();
         if (audioRenderer != null) {

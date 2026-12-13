@@ -46,6 +46,7 @@ import com.jme3.input.virtual.VirtualKeyboard;
 import com.jme3.profile.AppStep;
 import com.jme3.renderer.Camera;
 import com.jme3.renderer.RenderManager;
+import com.jme3.renderer.ViewPort;
 import com.jme3.renderer.queue.RenderQueue.Bucket;
 import com.jme3.scene.Node;
 import com.jme3.scene.Spatial.CullHint;
@@ -97,6 +98,8 @@ public abstract class SimpleApplication extends LegacyApplication {
 
     protected Node rootNode = new Node("Root Node");
     protected Node guiNode = new Node("Gui Node");
+    private final Node virtualInputNode = new Node("Virtual Input Overlay");
+    private ViewPort virtualInputViewPort;
     protected BitmapText fpsText;
     protected BitmapFont guiFont;
     protected FlyByCamera flyCam;
@@ -422,21 +425,45 @@ public abstract class SimpleApplication extends LegacyApplication {
         // Default empty implementation; subclasses can override
     }
 
+    /**
+     * Sets where the on-screen gamepad and keyboard are drawn. Use the viewport
+     * that draws the HUD so its draw order also applies to the controls.
+     * Call on the application thread with a managed GUI viewport, or pass
+     * {@code null} to restore the default GUI viewport.
+     *
+     * @param viewPort the destination viewport, or null for the default
+     */
+    public void setVirtualInputViewPort(ViewPort viewPort) {
+        if (virtualInputViewPort == viewPort) {
+            return;
+        }
+        if (virtualInputViewPort != null) {
+            virtualInputViewPort.detachScene(virtualInputNode);
+        }
+        virtualInputViewPort = viewPort;
+        if (viewPort != null) {
+            virtualInputNode.setQueueBucket(Bucket.Gui);
+            viewPort.attachScene(virtualInputNode);
+        }
+    }
+
     private void updateVirtualJoystickVisuals(float tpf) {
         if (inputManager == null || assetManager == null || guiViewPort == null) {
             return;
         }
         Joystick[] joysticks = inputManager.getJoysticks();
-        Camera guiCamera = guiViewPort.getCamera();
+        ViewPort overlayView = virtualInputViewPort != null ? virtualInputViewPort : guiViewPort;
+        Node overlayNode = virtualInputViewPort != null ? virtualInputNode : guiNode;
+        Camera guiCamera = overlayView.getCamera();
         int width = guiCamera != null ? guiCamera.getWidth() : settings.getWidth();
         int height = guiCamera != null ? guiCamera.getHeight() : settings.getHeight();
         if (joysticks != null) {
             for (Joystick joystick : joysticks) {
                 if (joystick instanceof VirtualJoystick) {
-                    ((VirtualJoystick) joystick).updateVisuals(guiNode, assetManager, width, height, tpf);
+                    ((VirtualJoystick) joystick).updateVisuals(overlayNode, assetManager, width, height, tpf);
                 }
             }
         }
-        VirtualKeyboard.getInstance().updateVisuals(guiNode, assetManager, width, height, tpf);
+        VirtualKeyboard.getInstance().updateVisuals(overlayNode, assetManager, width, height, tpf);
     }
 }

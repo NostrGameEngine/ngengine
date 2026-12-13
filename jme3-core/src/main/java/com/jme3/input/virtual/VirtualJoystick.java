@@ -54,6 +54,7 @@ import com.jme3.input.event.JoyButtonEvent;
 import com.jme3.input.virtual.VirtualJoystickLayout.Element;
 import com.jme3.input.virtual.VirtualJoystickTheme.TextureKey;
 import com.jme3.math.FastMath;
+import com.jme3.renderer.queue.RenderQueue.Bucket;
 import com.jme3.scene.Node;
 import com.jme3.system.AppSettings;
 import com.jme3.system.JmeSystem;
@@ -76,6 +77,10 @@ public class VirtualJoystick extends AbstractJoystick {
     private static final int AXIS_POV_X_ID = 6;
 
     private static final String ROOT_NAME = "Virtual Joystick";
+    // Above HUD content in both the default GUI queue and the layered NGE GUI,
+    // but below the virtual keyboard when both are visible.
+    private static final int JOYSTICK_LAYER = 10_000;
+    private static final float JOYSTICK_Z = 50_000f;
 
     private final Map<String, JoystickAxis> axesByLogicalId = new HashMap<>();
     private final Map<String, JoystickButton> buttonsByLogicalId = new HashMap<>();
@@ -353,6 +358,9 @@ public class VirtualJoystick extends AbstractJoystick {
         }
         if (visualRoot == null) {
             visualRoot = new Node(ROOT_NAME);
+            visualRoot.setQueueBucket(Bucket.Gui);
+            visualRoot.setLocalTranslation(0f, 0f, JOYSTICK_Z);
+            visualRoot.setUserData("layer", JOYSTICK_LAYER);
         }
         attachVisualRootOnTop(parent);
         if (width != visualWidth || height != visualHeight) {
