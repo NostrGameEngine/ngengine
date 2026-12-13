@@ -70,6 +70,8 @@ import static org.ngengine.world2d.tiled.loader.Utils.getAttribute;
  * @author yanmaoyuan
  */
 public final class TilesetLoader {
+    /** Keep atlas tile IDs and geometry without decoding pixels used only in the editor. */
+    public static final String METADATA_ONLY_ATLAS = "nge.atlas.metadataOnly";
 
     private static final Logger logger = Logger.getLogger(TilesetLoader.class.getName());
 
@@ -172,13 +174,16 @@ public final class TilesetLoader {
         tileset.setObjectAlignment(objectAlignment);
         tileset.setTileRenderSize(tileRenderSize);
         tileset.setFillMode(fillMode);
+        Map<String, Object> properties = propertiesLoader.readProperties(node);
+        tileset.setProperties(properties);
+        boolean metadataOnlyAtlas = Boolean.TRUE.equals(properties.get(METADATA_ONLY_ATLAS));
 
         for (XmlNode child : node.getChildNodes()) {
 
             String nodeName = child.getNodeName();
             switch (nodeName) {
                 case IMAGE: {
-                    readImage(tileset, child);
+                    readImage(tileset, child, metadataOnlyAtlas);
                     break;
                 }
                 case GRID: {
@@ -225,13 +230,24 @@ public final class TilesetLoader {
         return tileset;
     }
 
-    private void readImage(Tileset tileset, XmlNode node) {
+    private void readImage(Tileset tileset, XmlNode node, boolean metadataOnly) {
         if (tileset.isImageBased()) {
             logger.warning("Ignoring illegal image element after tileset image.");
             return;
         }
 
-        TiledImageEntity image = imageLoader.load(node, true);
+        TiledImageEntity image;
+        if (metadataOnly) {
+            int width = getAttribute(node, WIDTH, 0);
+            int height = getAttribute(node, HEIGHT, 0);
+            if (width <= 0 || height <= 0) {
+                throw new AssetLoadException("Metadata-only tileset atlas requires image width and height");
+            }
+            image = new TiledImageEntity(getAttributeValue(node, SOURCE), getAttributeValue(node, TRANS),
+                    getAttributeValue(node, FORMAT), width, height);
+        } else {
+            image = imageLoader.load(node, true);
+        }
         tileset.setImage(image);
         tileset.setImageSource(image.getSource());
 
