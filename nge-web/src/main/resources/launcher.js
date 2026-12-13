@@ -16,6 +16,7 @@ let loadingAnimation = null;
 let render = true;
 let fullscreenRequested = false;
 let fullscreenWarningIssued = false;
+let buildLabel = null;
 
 function animLoop(){
     window.requestAnimationFrame(()=>{
@@ -32,6 +33,11 @@ function renderLoadingAnimation(){
     const el = document.createElement("div");
     el.setAttribute("id", "ngeLoading");
     el.innerHTML = '<span class="ngeLoader"></span>';  
+    if (buildLabel) {
+        const label = document.createElement("small");
+        label.textContent = buildLabel;
+        el.appendChild(label);
+    }
     document.body.appendChild(el);
     loadingAnimation = el;
 }
@@ -137,6 +143,7 @@ function tweakConfig(config){
 
 export default async function launch(config){
     config = tweakConfig(config);
+    buildLabel = config.webBuild ? `Build ${config.webBuild} · ${config.webRuntime}` : null;
     console.log("Launch with config",config)
 
     const canvas = document.querySelector(config.canvasSelector);
@@ -207,6 +214,11 @@ export default async function launch(config){
                             `NGE worker ${event.data.kind}: ${event.data.message}`,
                             event.data.stack || ""
                         );
+                        if (event.data.kind === "runtime") {
+                            clearTimeout(loadingAnimationTimer);
+                            renderLoadingAnimation();
+                            loadingAnimation.textContent = event.data.message;
+                        }
                     }
                 });
                 renderTarget = canvas.transferControlToOffscreen();

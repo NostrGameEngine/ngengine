@@ -74,6 +74,8 @@ public class WebContext implements JmeContext, Runnable {
     protected static final Logger logger = Logger.getLogger(WebContext.class.getName());
 
     protected static final String THREAD_NAME = "jME3 Web Main";
+    private static final int STOP_FRAMES = -2;
+    private static final int WAIT_FOR_REFRESH = -1;
 
     private static volatile WebContext activeContext;
 
@@ -437,67 +439,78 @@ public class WebContext implements JmeContext, Runnable {
     @Override
     public void run() {
         activeContext = this;
-        doInit();  
-
-        long lastReport = timer.getTime();
-        long measuredWork = 0;
-        long maximumWork = 0;
-        int measuredFrames = 0;
-        long previousFrameStart = -1;
-        long measuredIntervals = 0;
-        long maximumInterval = 0;
-        int intervalCount = 0;
-        boolean diagnostics = settings.getBoolean("WebFrameDiagnostics");
+        doInit();
         timeThen = timer.getTime();
-        while(true){
-            long frameStart = timer.getTime();
-            if(!loop())return;
-            long timeNow = timer.getTime();
-            if (diagnostics) {
-                if (previousFrameStart >= 0) {
-                    long interval = frameStart - previousFrameStart;
-                    measuredIntervals += interval;
-                    maximumInterval = Math.max(maximumInterval, interval);
-                    intervalCount++;
-                }
-                previousFrameStart = frameStart;
-                long work = timeNow - frameStart;
-                measuredWork += work;
-                maximumWork = Math.max(maximumWork, work);
-                measuredFrames++;
-                if (timeNow - lastReport >= timer.getResolution() * 5) {
-                    logger.info("Web frame work: count=" + measuredFrames
-                            + " averageMs=" + measuredWork * 1000.0 / timer.getResolution() / measuredFrames
-                            + " maximumMs=" + maximumWork * 1000.0 / timer.getResolution()
-                            + " intervalAverageMs=" + measuredIntervals * 1000.0 / timer.getResolution() / Math.max(1, intervalCount)
-                            + " intervalMaximumMs=" + maximumInterval * 1000.0 / timer.getResolution());
-                    measuredWork = maximumWork = 0;
-                    measuredIntervals = maximumInterval = 0;
-                    intervalCount = 0;
-                    measuredFrames = 0;
-                    lastReport = timeNow;
-                }
-            }
-
-            pingDelta += (timeNow - timeThen);
-            if(pingDelta >= timer.getResolution()){
-                WebBinds.pingFrontEnd();
-                pingDelta = 0;
-            }
-
-            if(settings.isVSync()){
+        FrameDiagnostics diagnostics = settings.getBoolean("WebFrameDiagnostics")
+            ? new FrameDiagnostics(timeThen) : null;
+        int next;
+        while ((next = renderFrame(diagnostics)) != STOP_FRAMES) {
+            if (next == WAIT_FOR_REFRESH) {
                 WebBindsAsync.waitNextFrame();
+            } else if (next > 0) {
+                WebBindsAsync.delay(next);
             } else {
-                int delay = frameDelayMillis(frameStart, timer.getTime(), timer.getResolution(), settings.getFrameRate());
-                if(delay > 0){
-                    WebBindsAsync.delay(delay);
-                } else {
-                    Thread.yield();
-                }
+                Thread.yield();
             }
+        }
+    }
 
-            timeThen = timeNow;
-        }             
+    private int renderFrame(FrameDiagnostics diagnostics) {
+        long frameStart = timer.getTime();
+        if (!loop()) return STOP_FRAMES;
+        long timeNow = timer.getTime();
+        long resolution = timer.getResolution();
+        if (diagnostics != null) diagnostics.record(frameStart, timeNow, resolution);
+
+        pingDelta += timeNow - timeThen;
+        if (pingDelta >= resolution) {
+            WebBinds.pingFrontEnd();
+            pingDelta = 0;
+        }
+        timeThen = timeNow;
+
+        return settings.isVSync() ? WAIT_FOR_REFRESH
+                : frameDelayMillis(frameStart, timer.getTime(), resolution, settings.getFrameRate());
+    }
+
+    private static final class FrameDiagnostics {
+        private long lastReport;
+        private long measuredWork;
+        private long maximumWork;
+        private int measuredFrames;
+        private long previousFrameStart = -1;
+        private long measuredIntervals;
+        private long maximumInterval;
+        private int intervalCount;
+
+        FrameDiagnostics(long start) {
+            lastReport = start;
+        }
+
+        void record(long frameStart, long timeNow, long resolution) {
+            if (previousFrameStart >= 0) {
+                long interval = frameStart - previousFrameStart;
+                measuredIntervals += interval;
+                maximumInterval = Math.max(maximumInterval, interval);
+                intervalCount++;
+            }
+            previousFrameStart = frameStart;
+            long work = timeNow - frameStart;
+            measuredWork += work;
+            maximumWork = Math.max(maximumWork, work);
+            measuredFrames++;
+            if (timeNow - lastReport >= resolution * 5) {
+                logger.info("Web frame work: count=" + measuredFrames
+                        + " averageMs=" + measuredWork * 1000.0 / resolution / measuredFrames
+                        + " maximumMs=" + maximumWork * 1000.0 / resolution
+                        + " intervalAverageMs=" + measuredIntervals * 1000.0 / resolution / Math.max(1, intervalCount)
+                        + " intervalMaximumMs=" + maximumInterval * 1000.0 / resolution);
+                measuredWork = maximumWork = 0;
+                measuredIntervals = maximumInterval = 0;
+                intervalCount = measuredFrames = 0;
+                lastReport = timeNow;
+            }
+        }
     }
 
     static int frameDelayMillis(long frameStart, long now, long resolution, int fps) {

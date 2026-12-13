@@ -4,7 +4,10 @@ import { runInNewContext } from 'node:vm';
 import test from 'node:test';
 
 const source = readFileSync(new URL('../../main/java/org/ngengine/web/WebPlatformInfo.java', import.meta.url), 'utf8');
-const annotation = source.slice(source.indexOf('@JSBody'), source.indexOf('public static native'));
+const annotationStart = source.indexOf('@JSBody');
+const methodStart = source.indexOf('public static native boolean isMobileView()', annotationStart);
+assert.ok(annotationStart >= 0 && methodStart > annotationStart);
+const annotation = source.slice(annotationStart, methodStart);
 const script = [...annotation.matchAll(/"(?:[^"\\]|\\.)*"/g)].map(match => JSON.parse(match[0])).join('');
 const mobile = globals => runInNewContext(`(function () { ${script} })()`, globals);
 

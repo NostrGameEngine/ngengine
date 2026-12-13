@@ -19,6 +19,7 @@ async function launcher(config, capacitor, hasToggle = true, serviceWorker) {
         navigator: serviceWorker ? { serviceWorker } : {},
         sessionStorage: { removeItem() {} },
         URL,
+        setTimeout, clearTimeout,
         document: { querySelector: () => splash },
         ...(capacitor ? { Capacitor: capacitor } : {})
     });
@@ -93,4 +94,38 @@ test('bundled auto-skip waits for control but never queues a bulk preload', asyn
     const config = { autoSkipPreload: true, bundle: 'game.zip' };
     assert.equal((await launcher(config, undefined, true, serviceWorker)).autoLaunch, config);
     assert.deepEqual(steps, ['/play/sw.js', 'update', 'ready']);
+});
+
+test('a fresh service worker installs without a second update request', async () => {
+    const steps = [];
+    const worker = { state: 'installing', addEventListener(_, listener) {
+        queueMicrotask(() => { this.state = 'activated'; steps.push('activated'); listener(); });
+    }, removeEventListener() {} };
+    const serviceWorker = {
+        async register() { return { installing: worker, update: async () => { steps.push('update'); } }; },
+        get ready() {
+            this.controller = { postMessage: message => steps.push(message.type) };
+            return Promise.resolve();
+        },
+        addEventListener() {}
+    };
+    const config = { autoSkipPreload: true, bundle: 'game.zip' };
+    assert.equal((await launcher(config, undefined, true, serviceWorker)).autoLaunch, config);
+    assert.deepEqual(steps, ['activated']);
+});
+
+test('a rejected service worker leaves a visible reason and a retry without starting Wasm', async () => {
+    let retryClick;
+    const title = {}, detail = {}, retry = {addEventListener(_, cb) { retryClick = cb; }};
+    const button = { cloneNode: () => retry, replaceWith(replacement) { assert.equal(replacement, retry); } };
+    const splash = {querySelector: name => ({h2:title, '.lastIndexed':detail, 'button#play':button})[name]};
+    const context = vm.createContext({console: {error() {}}, URL,
+        window: {location:new URL('https://game.test/play/'), addEventListener() {}},
+        navigator: {serviceWorker: {addEventListener() {}, async register() { throw Error('SSL certificate error'); }}}});
+    vm.runInContext(source, context);
+    assert.equal(await context.startPreloader(splash, true), false);
+    assert.match(title.textContent, /service worker/);
+    assert.match(detail.textContent, /SSL certificate error/);
+    assert.equal(retry.disabled, false);
+    assert.equal(typeof retryClick, 'function');
 });

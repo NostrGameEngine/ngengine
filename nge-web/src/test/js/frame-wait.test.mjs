@@ -7,18 +7,20 @@ const source = readFileSync(new URL('../../main/resources/org/ngengine/web/WebBi
 const start = source.includes('const pendingFrameWaits') ? source.indexOf('const pendingFrameWaits')
     : source.indexOf('export const waitNextFrame');
 const waitSource = source.slice(start, source.indexOf('// export const fireEventAsync', start))
-    .replace('export const waitNextFrame =', 'globalThis.waitNextFrame =');
+    .replaceAll('export const ', 'globalThis.');
 
-function fixture(nativeFrames = false) {
+function fixture(nativeFrames = false, worker = false, messageChannel = true) {
     const listeners = new Set();
     const otherListeners = new Map();
     const timers = new Map();
     let nextId = 0;
     let now = 0;
     const frames = new Map();
+    const tasks = [];
     let frameId = 0;
     const context = vm.createContext({
         console: { error() {}, warn() {} },
+        isWorker: () => worker,
         performance: { now: () => now },
         Binds: {
             setNativeFrameWait() {},
@@ -30,6 +32,12 @@ function fixture(nativeFrames = false) {
         setTimeout: (callback, delay) => { timers.set(++nextId, { callback, at: now + delay }); return nextId; },
         clearTimeout: id => timers.delete(id)
     });
+    if (messageChannel) {
+        context.MessageChannel = class {
+            port1 = {};
+            port2 = { postMessage: () => tasks.push(() => this.port1.onmessage()) };
+        };
+    }
     if (nativeFrames) {
         context.requestAnimationFrame = callback => {
             if (nativeFrames === 'unsupported') throw new Error('NotSupportedError');
@@ -39,7 +47,7 @@ function fixture(nativeFrames = false) {
         context.cancelAnimationFrame = id => frames.delete(id);
     }
     vm.runInContext(waitSource, context);
-    return { listeners, timers, frames, wait: context.waitNextFrame,
+    return { listeners, timers, frames, tasks, wait: context.waitNextFrame,
         event(name) { otherListeners.get(name)?.(); },
         nativeFrame() {
             const batch = [...frames.values()];
@@ -80,6 +88,65 @@ test('native animation frames wake directly without a front-end event listener',
     assert.equal(wakes, 1);
     f.advance(100);
     assert.equal(wakes, 1);
+});
+
+test('cooperative waiters resume after the compositor, once per frame', () => {
+    const f = fixture(true, true);
+    const order = [];
+    for (let frame = 0; frame < 3; frame++) {
+        f.wait(() => order.push(`cooperative ${frame}`));
+        f.wait(() => order.push(`cooperative waiter ${frame}`));
+        f.tasks.push(() => order.push(`compositor ${frame}`));
+        assert.equal(f.frames.size, 1);
+        f.nativeFrame();
+        assert.equal(order.length, frame * 3);
+        assert.equal(f.frames.size, 0);
+        assert.equal(f.tasks.length, 2);
+        f.tasks.shift()();
+        f.tasks.shift()();
+        assert.deepEqual(order.slice(-3), [`compositor ${frame}`, `cooperative ${frame}`,
+            `cooperative waiter ${frame}`]);
+    }
+    f.advance(100);
+    assert.equal(f.tasks.length, 0);
+});
+
+test('a cooperative worker resumes directly in the scheduled task without a Promise', () => {
+    const f = fixture(true, true);
+    let wakes = 0;
+    const resume = () => { if (++wakes === 1) f.wait(resume); };
+    assert.equal(f.wait(resume), undefined);
+    f.nativeFrame();
+    assert.equal(wakes, 0);
+    f.tasks.shift()();
+    assert.equal(wakes, 1);
+    assert.equal(f.frames.size, 1);
+    f.nativeFrame();
+    f.tasks.shift()();
+    assert.equal(wakes, 2);
+});
+
+test('the worker watchdog schedules one wake and cancels the stalled native frame', () => {
+    const f = fixture(true, true);
+    const wakes = [];
+    f.wait(() => wakes.push(1));
+    f.advance(100);
+    assert.equal(f.frames.size, 0);
+    assert.equal(f.tasks.length, 1);
+    f.tasks.shift()();
+    f.advance(100);
+    assert.deepEqual(wakes, [1]);
+    assert.equal(f.tasks.length, 0);
+});
+
+test('outside a worker or without MessageChannel the wake remains direct', () => {
+    for (const f of [fixture(true), fixture(true, true, false)]) {
+        let woke = false;
+        f.wait(() => { woke = true; });
+        f.nativeFrame();
+        assert.equal(woke, true);
+        assert.equal(f.tasks.length, 0);
+    }
 });
 
 test('native frame callbacks share one request and reentrant waits use the next frame', () => {

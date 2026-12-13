@@ -10,7 +10,7 @@ const scope = 'https://game.test/play/';
 const cachedBodies = new WeakMap();
 
 async function fixture({ range = true, cache = new Map(), archive, files, corrupt = false, zip64 = false, level = 0,
-        failCacheFor } = {}) {
+        failCacheFor, bundleLoose, beforeCachePut, publishBundleSize = false, comment = true } = {}) {
     const messages = [], requests = [], handlers = {}, intervals = new Set();
     const key = input => new URL(typeof input === 'string' ? input : input.url, scope).href;
     const storage = {
@@ -22,6 +22,7 @@ async function fixture({ range = true, cache = new Map(), archive, files, corrup
             return bytes ? new Response(bytes, { headers: saved.headers, status: saved.status }) : saved.clone();
         },
         async put(input, response) {
+            await beforeCachePut?.(key(input));
             if (key(input).endsWith(failCacheFor || '\0')) throw new Error('Simulated quota failure');
             const bytes = await response.arrayBuffer();
             const saved = new Response(bytes, { headers: response.headers, status: response.status });
@@ -50,14 +51,15 @@ async function fixture({ range = true, cache = new Map(), archive, files, corrup
     if (!archive) {
         const writer = new zip.ZipWriter(new zip.Uint8ArrayWriter(), { useWebWorkers: false, zip64 });
         for (const [name, bytes] of files) await writer.add(name, new zip.Uint8ArrayReader(bytes), { level });
-        archive = await writer.close(new TextEncoder().encode('A ZIP with a comment'));
+        archive = await writer.close(comment ? new TextEncoder().encode('A ZIP with a comment') : undefined);
     }
     const parsed = await new zip.ZipReader(new zip.Uint8ArrayReader(archive)).getEntries();
     const index = [...files].map(([name, bytes]) => `${name}-hash ${bytes.length} ${name}`).join('\n');
     context.fetch = async (input, options = {}) => {
         const url = key(input), requestedRange = options.headers?.Range;
         requests.push({ url, range: requestedRange });
-        if (url.endsWith('ngeapp.json')) return Response.json({ bundle: 'app.zip', bundleHash: 'bundle-v1' });
+        if (url.endsWith('ngeapp.json')) return Response.json({ bundle: 'app.zip', bundleHash: 'bundle-v1',
+            bundleLoose, bundleSize: publishBundleSize ? archive.length : undefined });
         if (url.endsWith('resources.index.txt')) return new Response(index);
         if (url.endsWith('preload-ignore.txt')) return new Response('');
         if (url.endsWith('app.zip')) {
@@ -72,23 +74,90 @@ async function fixture({ range = true, cache = new Map(), archive, files, corrup
     };
     vm.runInContext(sw, context);
     return { context, cache, archive, files, parsed, messages, requests, intervals,
+        fetch(path) {
+            let response, lifetime;
+            handlers.fetch({ request: new Request(scope + path),
+                respondWith: value => { response = value; }, waitUntil: value => { lifetime = value; } });
+            return { response, get lifetime() { return lifetime; } };
+        },
         start: () => context.startPreload('ngeapp.json'),
-        state: () => context.initialize(),
-        resourceRequests: () => requests.filter(r => r.range && parsed.some(e =>
-            r.range.startsWith(`bytes=${e.offset}-`) && r.range !== 'bytes=0-0'
-                && r.range !== `bytes=0-${archive.length - 1}`)) };
+        state: () => context.initialize() };
 }
 
-for (const zip64 of [false, true]) test(`one complete Range per resource, ZIP64=${zip64}`, async () => {
+test('Wasm GC streams before CacheStorage commits and is reusable offline', async () => {
+    const path = 'webapp.wasm.gz';
+    const f = await fixture();
+    const state = await f.state();
+    state.entries.set(path, { path, url: scope + path, hash: 'gc-v1' });
+    let download, requests = 0;
+    const originalFetch = f.context.fetch;
+    f.context.fetch = async (input, options) => {
+        if (input !== scope + path) return originalFetch(input, options);
+        requests++;
+        return new Response(new ReadableStream({ start: controller => { download = controller; } }));
+    };
+    const request = f.fetch(path);
+    const response = await request.response;
+    assert.equal(response.status, 200);
+    assert.equal(f.cache.has(scope + path), false);
+    const second = f.fetch(path);
+    download.enqueue(new Uint8Array([0x1f, 0x8b]));
+    const body = response.body.getReader();
+    assert.deepEqual((await body.read()).value, new Uint8Array([0x1f, 0x8b]));
+    download.close();
+    await request.lifetime;
+    assert.equal(requests, 1);
+    assert.equal((await second.response).headers.get('X-NGE-Resource-Hash'), 'gc-v1');
+    assert.deepEqual(new Uint8Array(await (await f.fetch(path).response).arrayBuffer()), new Uint8Array([0x1f, 0x8b]));
+    assert.equal(requests, 1);
+    assert.equal(f.requests.some(r => r.url.endsWith('app.zip')), false);
+});
+
+test('Wasm GC bootstrap can play without a writable cache', async () => {
+    const path = 'webapp.wasm.gz';
+    const f = await fixture({ failCacheFor: path });
+    const state = await f.state();
+    state.entries.set(path, { path, url: scope + path, hash: 'gc-v1' });
+    f.context.fetch = async () => new Response('streamed');
+    const request = f.fetch(path);
+    assert.equal(await (await request.response).text(), 'streamed');
+    await request.lifetime;
+    assert.equal(f.cache.has(scope + path), false);
+});
+
+test('loose launcher files do not wait for an archive that cannot serve ranges', async () => {
+    const f = await fixture({ range: false, bundleLoose: ['launcher.js', 'runtime/'] });
+    const state = await f.state();
+    const fetch = f.context.fetch;
+    f.context.fetch = (input, options) => {
+        if (input === scope + 'launcher.js' || input === scope + 'runtime/loader.mjs') {
+            return new Response('bootstrap');
+        }
+        if (input === scope + 'app.zip') throw new Error('Loose files should not touch the archive');
+        return fetch(input, options);
+    };
+    for (const path of ['launcher.js', 'runtime/loader.mjs']) {
+        state.entries.set(path, { path, url: scope + path, hash: 'boot-v1', size: 9 });
+        const { response } = f.fetch(path);
+        assert.equal(await (await response).text(), 'bootstrap');
+    }
+});
+
+for (const zip64 of [false, true]) test(`small neighbors share a Range and large entries stay exact, ZIP64=${zip64}`, async () => {
     const f = await fixture({ zip64 });
     await f.start();
     assert.equal(f.messages.at(-1).complete, true);
-    assert.equal(f.resourceRequests().length, f.files.size);
+    const [large, small, neighbor] = f.parsed;
+    const exactLarge = `bytes=${large.offset}-${small.offset - 1}`;
+    assert.equal(f.requests.filter(r => r.range === exactLarge).length, 1);
+    assert.equal(f.requests.filter(r => r.range?.startsWith(`bytes=${small.offset}-`)).length, 1);
+    assert.ok(f.requests.some(r => r.range?.startsWith(`bytes=${small.offset}-`) &&
+        Number(r.range.split('-')[1]) > neighbor.offset));
+    assert.equal(f.requests.some(r => r.range?.startsWith(`bytes=${neighbor.offset}-`)), false);
     assert.equal(f.intervals.size, 0);
     for (const [name, bytes] of f.files) {
         assert.deepEqual(new Uint8Array(await f.cache.get(scope + name).clone().arrayBuffer()), bytes);
     }
-    assert.ok(f.resourceRequests().some(r => Number(r.range.split('-')[1]) > 1048576));
 });
 
 test('complete reload reuses extracted cache without reading the ZIP', async () => {
@@ -104,7 +173,6 @@ test('deflated resources use the library codec and CRC validation', async () => 
     const f = await fixture({ level: 6 });
     await f.start();
     assert.equal(f.messages.at(-1).complete, true);
-    assert.equal(f.resourceRequests().length, f.files.size);
     assert.deepEqual(new Uint8Array(await f.cache.get(scope + 'large.bin').clone().arrayBuffer()),
         f.files.get('large.bin'));
 });
@@ -115,13 +183,50 @@ test('partial reload fetches only the missing resource and reuses the ZIP direct
     first.cache.delete(scope + 'second.txt');
     const next = await fixture(first);
     await next.start();
-    assert.equal(next.resourceRequests().length, 1);
     assert.equal(next.requests.filter(r => r.url.endsWith('app.zip')).length, 1);
     assert.equal(next.messages.at(-1).complete, true);
 });
 
+test('a failed shared ZIP window can be retried', async () => {
+    const f = await fixture();
+    const state = await f.state();
+    const entry = state.entries.get('second.txt');
+    const prefix = 'bytes=' + f.parsed[1].offset + '-';
+    const originalFetch = f.context.fetch;
+    let attempts = 0;
+    f.context.fetch = async (input, options) => {
+        const response = await originalFetch(input, options);
+        if (options.headers?.Range?.startsWith(prefix) && ++attempts === 1) {
+            return new Response(new Uint8Array(), { status: 206, headers: response.headers });
+        }
+        return response;
+    };
+    await assert.rejects(f.context.loadResource(state, entry), /Truncated ZIP/);
+    const { response, writing } = await f.context.loadResource(state, entry);
+    assert.equal(await response.text(), 'second resource');
+    await writing;
+    assert.equal(attempts, 2);
+});
+
+test('a known-size ZIP reads its central directory in one Range, then reuses it on reload', async () => {
+    const f = await fixture({ publishBundleSize: true, zip64: true, comment: false });
+    await f.context.openBundle(await f.state());
+    const tail = `bytes=${f.archive.length - 256 * 1024}-${f.archive.length - 1}`;
+    assert.deepEqual(f.requests.filter(r => r.url.endsWith('app.zip')).map(r => r.range), [tail]);
+    const next = await fixture({ ...f, publishBundleSize: true });
+    const { response } = next.fetch('second.txt');
+    assert.equal(await (await response).text(), 'second resource');
+    assert.equal(next.requests.filter(r => r.url.endsWith('app.zip')).length, 1);
+});
+
+test('a known-size ZIP with a comment can read outside the initial tail window', async () => {
+    const f = await fixture({ publishBundleSize: true });
+    const { response } = f.fetch('second.txt');
+    assert.equal(await (await response).text(), 'second resource');
+});
+
 test('server ignoring Range uses the probe body once, then extracts locally', async () => {
-    const f = await fixture({ range: false });
+    const f = await fixture({ range: false, publishBundleSize: true });
     await f.start();
     assert.equal(f.requests.filter(r => r.url.endsWith('app.zip')).length, 1);
     assert.equal(f.messages.at(-1).complete, true);
@@ -166,6 +271,31 @@ test('cache write failure does not count as a prepared resource', async () => {
     assert.equal(f.cache.has(scope + 'second.txt'), false);
 });
 
+test('a ZIP asset can be read before persistence and reuses the same in-flight extraction', async () => {
+    let finishWrite;
+    const f = await fixture({ beforeCachePut: url => url === scope + 'second.txt'
+        ? new Promise(resolve => { finishWrite = resolve; }) : undefined });
+    const first = f.fetch('second.txt');
+    assert.equal(await (await first.response).text(), 'second resource');
+    assert.equal(f.cache.has(scope + 'second.txt'), false);
+    const second = f.fetch('second.txt');
+    assert.equal(await (await second.response).text(), 'second resource');
+    const prefix = 'bytes=' + f.parsed[1].offset + '-';
+    assert.equal(f.requests.filter(r => r.range?.startsWith(prefix)).length, 1);
+    finishWrite();
+    await Promise.all([first.lifetime, second.lifetime]);
+    assert.equal(f.cache.has(scope + 'second.txt'), true);
+});
+
+test('a ZIP asset remains playable if its cache write fails', async () => {
+    const f = await fixture({ failCacheFor: 'second.txt' });
+    const request = f.fetch('second.txt');
+    assert.equal(await (await request.response).text(), 'second resource');
+    await request.lifetime;
+    assert.equal(f.cache.has(scope + 'second.txt'), false);
+    assert.equal((await f.state()).completed.has('second.txt'), false);
+});
+
 test('a truncated resource is never cached or reported Ready', async () => {
     const f = await fixture({ corrupt: true });
     await f.start();
@@ -182,7 +312,7 @@ test('foreground request has reserved capacity, pauses new background work and d
     const started = [], finish = new Map();
     f.context.loadResource = (s, entry) => {
         started.push(entry.path);
-        return new Promise(resolve => finish.set(entry.path, () => resolve(new Response(entry.path))));
+        return new Promise(resolve => finish.set(entry.path, () => resolve({ response: new Response(entry.path) })));
     };
     const request = (name, urgent = false) => f.context.requestResource(state, { path: name }, urgent);
     const a = request('a'), b = request('b'), c = request('c'), d = request('d');
@@ -205,7 +335,7 @@ test('an urgent request promotes an already queued background job', async () => 
     const started = [], finish = new Map();
     f.context.loadResource = (s, entry) => {
         started.push(entry.path);
-        return new Promise(resolve => finish.set(entry.path, () => resolve(new Response(entry.path))));
+        return new Promise(resolve => finish.set(entry.path, () => resolve({ response: new Response(entry.path) })));
     };
     const request = (name, urgent = false) => f.context.requestResource(state, { path: name }, urgent);
     const jobs = ['a', 'b', 'c', 'd', 'e'].map(name => request(name));

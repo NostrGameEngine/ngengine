@@ -197,11 +197,27 @@ async function startPreloader(splashEl, autoSkip = false){
                 scope: serviceWorkerScope,
                 updateViaCache: "none"
             });
-            await registration.update().catch(error => {
-                console.warn("Service worker update check failed", error);
-            });
-            await waitForActivation(registration.installing || registration.waiting);
-            await navigator.serviceWorker.ready;
+            // A fresh worker is already installing the requested script. Only check again
+            // when reusing an existing registration.
+            if (!registration.installing && !registration.waiting) {
+                await registration.update().catch(error => {
+                    console.warn("Service worker update check failed", error);
+                });
+            }
+            const installing = registration.installing || registration.waiting;
+            await waitForActivation(installing);
+            // ready never rejects, even when the script failed to install.
+            if (!registration.active && installing?.state === "redundant") {
+                throw new Error("The service worker failed to install");
+            }
+            let activationTimer;
+            try {
+                await Promise.race([navigator.serviceWorker.ready, new Promise((_, reject) => {
+                    activationTimer = setTimeout(() => reject(new Error("Service worker activation timed out")), 15000);
+                })]);
+            } finally {
+                clearTimeout(activationTimer);
+            }
             if (!requestPreload()) {
                 const reloadKey = "nge-service-worker-reload";
                 if (!sessionStorage.getItem(reloadKey)) {
@@ -215,8 +231,20 @@ async function startPreloader(splashEl, autoSkip = false){
             sessionStorage.removeItem("nge-service-worker-reload");
         } catch(e) {
             console.error("Service worker registration failed", e);
-            alert("Service worker registration failed");
-            throw e;
+            const title = splashEl.querySelector("h2");
+            const detail = splashEl.querySelector(".lastIndexed");
+            if (title) title.textContent = "Could not start the asset service worker";
+            if (detail) detail.textContent = (e.message || String(e))
+                + " Use localhost or HTTPS with a certificate trusted by this browser.";
+            const retry = splashEl.querySelector("button#play");
+            if (retry) {
+                const replacement = retry.cloneNode(false);
+                replacement.textContent = "Retry";
+                replacement.disabled = false;
+                replacement.addEventListener("click", () => window.location.reload());
+                retry.replaceWith(replacement);
+            }
+            return false;
         }
 
         return true;
@@ -250,6 +278,11 @@ async function main(){
         return;
     }
     const config = await loadConfig();
+    if (config.webBuild) {
+        const label = document.createElement("small");
+        label.textContent = `Build ${config.webBuild} · ${config.webRuntime ?? config.web_runtime ?? "wasm-gc"}`;
+        splashEl.appendChild(label);
+    }
     const autoSkip = (config.autoSkipPreload ?? config.auto_skip_preload) === true;
     if (autoSkip) {
         // A loose export can fetch everything on demand. A ZIP needs a

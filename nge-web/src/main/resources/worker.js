@@ -19,12 +19,14 @@ self.addEventListener("unhandledrejection", event => {
     reportWorkerFailure("unhandled rejection", event.reason);
 });
 
-Binds.addEventListener("main", async (request)=>{
+Binds.addEventListener("main", (request)=>{
     const config = request && request.config ? request.config : {};
     const args = request && request.args ? request.args : [];
-    const runtime = await loadRuntime(config);
-    console.log(`Starting NGE worker with TeaVM ${runtime.backend}`);
-    return runtime.main(args);
+    // Acknowledge startup, not termination: a running game may never return from main().
+    loadRuntime(config).then(runtime => {
+        console.log(`Starting NGE worker with TeaVM ${runtime.backend}`);
+        return runtime.main(args);
+    }).catch(error => reportWorkerFailure("runtime", error));
 });
 
 Binds.fireEvent("ready");

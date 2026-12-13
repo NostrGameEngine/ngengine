@@ -234,7 +234,7 @@ function requestFrameWake() {
     }
 }
 
-export const waitNextFrame = (callback) => {
+const waitForFrameTick = (callback) => {
     pendingFrameWaits.push(callback, performance.now() + 100);
     requestFrameWake();
     // One shared watchdog keeps hidden-tab shutdown/input progressing. Normal
@@ -244,6 +244,33 @@ export const waitNextFrame = (callback) => {
             Math.max(0, pendingFrameWaits[1] - performance.now()));
     }
 }
+let frameResumeChannel;
+const frameResumes = [];
+
+export const waitNextFrame = callback => {
+    if (!isWorker() || typeof MessageChannel !== 'function') {
+        waitForFrameTick(callback);
+        return;
+    }
+    if (!frameResumeChannel) {
+        frameResumeChannel = new MessageChannel();
+        frameResumeChannel.port1.onmessage = () => {
+            for (const resume of frameResumes) {
+                try {
+                    resume();
+                } catch (error) {
+                    console.error("Error in browser frame callback", error);
+                }
+            }
+            frameResumes.length = 0;
+        };
+    }
+    waitForFrameTick(() => {
+        // Drawing in the rAF callback itself can delay the previous canvas
+        // update in Firefox. Start the new frame in a separate worker task.
+        if (frameResumes.push(callback) === 1) frameResumeChannel.port2.postMessage(null);
+    });
+};
 
 // export const fireEventAsync = (event, args, res,rej) => {
 //     Binds.fireEvent(event, ...args).then(res).catch(e=>rej(String(e)));

@@ -5,8 +5,12 @@ const SCOPE = self.registration.scope;
 const HASH_HEADER = "X-NGE-Resource-Hash";
 const SNAPSHOT_KEY = new URL("__preload_manifest__", SCOPE).href;
 const DIRECTORY_PREFIX = new URL("__bundle_directory__/", SCOPE).href;
+const WASM_ENTRY_MODULE = "webapp.wasm.gz";
 const MAX_JOBS = 4;
 const BACKGROUND_JOBS = 3; // Leave capacity for an urgent game request.
+const ZIP_WINDOW_BYTES = 128 * 1024;
+const ZIP_WINDOW_COUNT = 24;
+const ZIP_DIRECTORY_TAIL_BYTES = 256 * 1024;
 let cachePromise;
 let statePromise;
 let preloadPromise;
@@ -61,7 +65,7 @@ async function initialize(configUrl = "ngeapp.json", refresh = true) {
         const state = { cache, config: snapshot.config, entries,
             legacyHashes: oldHashes ? await oldHashes.json() : {},
             completed: new Set(), doneBytes: 0, totalBytes: 0, total: 0,
-            jobs: new Map(), queue: [], active: 0, foreground: 0,
+            jobs: new Map(), startupWrites: new Map(), queue: [], active: 0, foreground: 0,
             bundlePromise: null, bundle: null, canSkip: !snapshot.config.bundle,
             last: "", status: "Checking saved resources...", error: null, scanned: false, disabled: false };
         for (const entry of entries.values()) {
@@ -140,14 +144,20 @@ async function openBundle(state) {
         const fullKey = new URL("bundle.zip", SCOPE).href;
         const full = await state.cache.match(fullKey);
         let reader;
-        const bundle = { url, hash, size: metadata?.size, segments: new Map(), directoryOffset: null };
+        const bundle = { url, hash, size: metadata?.size, segments: new Map(), windows: new Map(),
+            directoryOffset: null };
+        let directoryTail, directoryTailOffset;
         if (full && (full.headers.get(HASH_HEADER) || state.legacyHashes["bundle.zip"]) === hash) {
             reader = new zip.BlobReader(await full.blob());
         } else {
             if (!metadata) {
                 state.status = "Reading ZIP directory...";
                 await report(state, { complete: false });
-                const probe = await fetch(url, { headers: { Range: "bytes=0-0" }, cache: "no-store" });
+                const size = state.config.bundleSize;
+                const knownSize = Number.isSafeInteger(size) && size >= 22;
+                const first = knownSize ? Math.max(0, size - ZIP_DIRECTORY_TAIL_BYTES) : 0;
+                const last = knownSize ? size - 1 : 0;
+                const probe = await fetch(url, { headers: { Range: `bytes=${first}-${last}` }, cache: "no-store" });
                 if (probe.status === 200) {
                     // Keep this response: a server ignoring Range already sent the entire archive.
                     state.canSkip = false;
@@ -180,12 +190,19 @@ async function openBundle(state) {
                     } }));
                     reader = new zip.BlobReader(await (await state.cache.match(fullKey)).blob());
                 } else {
-                    const range = /^bytes 0-0\/(\d+)$/.exec(probe.headers.get("Content-Range") || "");
-                    if (probe.status !== 206 || !range) throw new Error("Invalid ZIP range probe");
-                    const bytes = await probe.arrayBuffer();
-                    bundle.size = Number(range[1]);
-                    if (bytes.byteLength !== 1 || !Number.isSafeInteger(bundle.size) || bundle.size < 22) {
+                    const range = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(probe.headers.get("Content-Range") || "");
+                    if (probe.status !== 206 || !range || +range[1] !== first || +range[2] !== last) {
+                        throw new Error("Invalid ZIP range probe");
+                    }
+                    bundle.size = Number(range[3]);
+                    const bytes = new Uint8Array(await probe.arrayBuffer());
+                    if (bytes.length !== last - first + 1 || !Number.isSafeInteger(bundle.size)
+                            || bundle.size < 22 || (knownSize && bundle.size !== size)) {
                         throw new Error("Invalid ZIP size");
+                    }
+                    if (knownSize) {
+                        directoryTail = bytes;
+                        directoryTailOffset = first;
                     }
                     metadata = { size: bundle.size };
                     await state.cache.put(metadataKey, new Response(JSON.stringify(metadata)));
@@ -205,15 +222,17 @@ async function openBundle(state) {
                     if (!readingDirectory) throw new Error("ZIP read outside the scheduled resource");
                     const key = DIRECTORY_PREFIX + encodeURIComponent(hash) + "/" + offset + "-" + length;
                     const saved = await state.cache.match(key);
+                    const start = offset - directoryTailOffset;
                     const bytes = saved ? new Uint8Array(await saved.arrayBuffer())
-                        : await readRange(bundle, offset, length);
+                        : directoryTail && start >= 0 && start + length <= directoryTail.length
+                            ? directoryTail.slice(start, start + length) : await readRange(bundle, offset, length);
                     if (bytes.length !== length) throw new Error("Truncated cached ZIP directory");
                     if (!saved) await state.cache.put(key, new Response(bytes));
                     if (length >= 4 && new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
                             .getUint32(0, true) === 0x02014b50) bundle.directoryOffset = offset;
                     return bytes;
                 };
-                bundle.finishDirectory = () => { readingDirectory = false; };
+                bundle.finishDirectory = () => { readingDirectory = false; directoryTail = null; };
             }
         }
         bundle.reader = new zip.ZipReader(reader);
@@ -222,6 +241,7 @@ async function openBundle(state) {
             if (!entries.length) throw new Error("The ZIP archive is empty");
             bundle.entries = new Map();
             const sorted = entries.slice().sort((a, b) => a.offset - b.offset);
+            let window = null;
             for (let i = 0; i < sorted.length; i++) {
                 const entry = sorted[i];
                 if (bundle.mode === "range") {
@@ -229,6 +249,16 @@ async function openBundle(state) {
                     if (!Number.isSafeInteger(entry.offset) || !Number.isSafeInteger(entry.rangeEnd)
                             || entry.rangeEnd <= entry.offset || entry.rangeEnd > bundle.size) {
                         throw new Error("Invalid ZIP entry boundaries");
+                    }
+                    // Coalesce adjacent small entries without downloading pieces of a large neighbor.
+                    if (entry.rangeEnd - entry.offset <= ZIP_WINDOW_BYTES / 4) {
+                        if (!window || entry.rangeEnd - window.start > ZIP_WINDOW_BYTES) {
+                            window = { start: entry.offset, end: entry.rangeEnd };
+                        }
+                        window.end = entry.rangeEnd;
+                        entry.window = window;
+                    } else {
+                        window = null;
                     }
                 }
                 if (!entry.directory) bundle.entries.set(entry.filename, entry);
@@ -248,22 +278,60 @@ async function openBundle(state) {
 }
 
 async function loadResource(state, entry) {
+    await state.startupWrites.get(entry.path);
     const saved = await cachedResource(state, entry);
-    if (saved) { markCompleted(state, entry); return saved; }
-    const bundle = await openBundle(state);
+    if (saved) { markCompleted(state, entry); return { response: saved }; }
+    // The compressed entry module is a loose bootstrap file, not a ZIP member.
+    if (entry.path === WASM_ENTRY_MODULE) {
+        const { writing } = await streamEntryModule(state, entry, false);
+        await writing;
+        const stored = await cachedResource(state, entry);
+        if (!stored) throw new Error("Resource cache write did not persist: " + entry.path);
+        return { response: stored };
+    }
+    // The release lists files shipped beside the archive; they need no ZIP directory lookup.
+    const loose = state.config.bundleLoose;
+    const bundle = Array.isArray(loose) && loose.some(path => typeof path === "string"
+        && (path.endsWith("/") ? entry.path.startsWith(path) : entry.path === path)) ? null : await openBundle(state);
     const zipEntry = bundle?.entries.get(entry.path);
     let response;
     if (zipEntry) {
         if (bundle.mode === "range") {
-            const bytes = await readRange(bundle, zipEntry.offset, zipEntry.rangeEnd - zipEntry.offset);
-            bundle.segments.set(zipEntry.offset, bytes);
+            const offset = zipEntry.offset;
+            const length = zipEntry.rangeEnd - offset;
+            let bytes;
+            if (zipEntry.window) {
+                const { start, end } = zipEntry.window;
+                // Small neighboring entries share both the network request and its result.
+                let window = bundle.windows.get(start);
+                bundle.windows.delete(start);
+                if (!window) {
+                    window = readRange(bundle, start, end - start).catch(error => {
+                        if (bundle.windows.get(start) === window) bundle.windows.delete(start);
+                        throw error;
+                    });
+                }
+                bundle.windows.set(start, window);
+                if (bundle.windows.size > ZIP_WINDOW_COUNT) {
+                    bundle.windows.delete(bundle.windows.keys().next().value);
+                }
+                // zip.js interprets local headers from offset zero of the backing buffer.
+                bytes = (await window).slice(offset - start, offset - start + length);
+            } else {
+                bytes = await readRange(bundle, offset, length);
+            }
+            bundle.segments.set(offset, bytes);
         }
         try {
             const blob = await zipEntry.getData(new zip.BlobWriter(), {
                 checkSignature: true, useWebWorkers: false
             });
             if (blob.size !== entry.size) throw new Error("Unexpected resource size: " + entry.path);
-            response = new Response(blob, { headers: { "Content-Type": guessMime(entry.path) } });
+            const headers = { "Content-Type": guessMime(entry.path), [HASH_HEADER]: entry.hash };
+            // The extracted Blob is already safe to serve. Do not send it through disk first.
+            const writing = state.cache.put(entry.url, new Response(blob, { headers }))
+                .then(() => markCompleted(state, entry));
+            return { response: new Response(blob, { headers }), writing };
         } finally {
             bundle.segments.delete(zipEntry.offset);
         }
@@ -279,7 +347,18 @@ async function loadResource(state, entry) {
     const stored = await state.cache.match(entry.url);
     if (!stored) throw new Error("Resource cache write did not persist: " + entry.path);
     markCompleted(state, entry);
-    return stored;
+    return { response: stored };
+}
+
+async function streamEntryModule(state, entry, serve = true) {
+    const response = await fetch(entry.url, { cache: "no-cache" });
+    if (!response.ok) throw new Error("Resource " + entry.path + ": HTTP " + response.status);
+    const headers = new Headers(response.headers);
+    headers.set(HASH_HEADER, entry.hash);
+    const versioned = new Response(response.body, { status: response.status, headers });
+    const writing = state.cache.put(entry.url, serve ? versioned.clone() : versioned)
+        .then(() => markCompleted(state, entry));
+    return { response: versioned, writing };
 }
 
 function drainJobs(state) {
@@ -288,7 +367,13 @@ function drainJobs(state) {
         if (urgent < 0 && (state.foreground || state.active >= BACKGROUND_JOBS)) return;
         const job = state.queue.splice(urgent < 0 ? 0 : urgent, 1)[0];
         state.active++;
-        loadResource(state, job.entry).then(job.resolve, job.reject).finally(() => {
+        loadResource(state, job.entry).then(result => {
+            job.resolve(result);
+            // Keep the slot occupied until persistence finishes to bound in-flight Blob memory.
+            return result.writing;
+        }, job.reject).catch(error => {
+            if (job.foreground) console.warn("Could not cache resource", job.entry.path, error);
+        }).finally(() => {
             state.active--;
             state.jobs.delete(job.entry.path);
             drainJobs(state);
@@ -296,7 +381,7 @@ function drainJobs(state) {
     }
 }
 
-function requestResource(state, entry, foreground = false) {
+function requestResource(state, entry, foreground = false, keepAlive) {
     let job = state.jobs.get(entry.path);
     if (!job) {
         job = { entry, foreground };
@@ -309,8 +394,10 @@ function requestResource(state, entry, foreground = false) {
         state.foreground++;
     }
     drainJobs(state);
+    if (!foreground) return job.promise.then(result => result.writing);
+    keepAlive?.(job.promise.then(result => result.writing).catch(() => {}));
     // Each consumer receives its own body; the download/extraction/cache job is shared.
-    return job.promise.then(response => foreground ? response.clone() : undefined).finally(() => {
+    return job.promise.then(result => result.response.clone()).finally(() => {
         if (foreground) { state.foreground--; drainJobs(state); }
     });
 }
@@ -397,6 +484,37 @@ self.addEventListener("fetch", event => {
     // Bootstrap/manifest requests stay network-first, with a saved offline fallback.
     const path = decodeURIComponent(url.pathname.slice(new URL(SCOPE).pathname.length));
     if (path === "sw.js") return;
+    if (path === WASM_ENTRY_MODULE && !url.search) {
+        const result = (async () => {
+            const state = await initialize();
+            const entry = state.entries.get(path);
+            if (!entry) return { response: await fetch(request) };
+            const saved = await cachedResource(state, entry);
+            if (saved) return { response: saved };
+            if (state.jobs.has(path)) return { response: await requestResource(state, entry, true) };
+            if (state.startupWrites.has(path)) {
+                await state.startupWrites.get(path);
+                const cached = await cachedResource(state, entry);
+                if (cached) return { response: cached };
+            }
+            let writing;
+            const stream = streamEntryModule(state, entry);
+            writing = stream.then(result => result.writing).catch(error => {
+                // Cache quota and persistence are not a prerequisite to compile the module.
+                console.warn("Could not cache startup module", error);
+            }).finally(() => {
+                if (state.startupWrites.get(path) === writing) state.startupWrites.delete(path);
+            });
+            state.startupWrites.set(path, writing);
+            return { response: (await stream).response, writing };
+        })();
+        event.respondWith(result.then(result => result.response).catch(error => {
+            console.warn("Startup module request failed", error);
+            return new Response("Resource unavailable", { status: 503 });
+        }));
+        event.waitUntil(result.then(result => result.writing, () => undefined));
+        return;
+    }
     event.respondWith((async () => {
         try {
             const manifestFile = ["ngeapp.json", "resources.index.txt", "preload-ignore.txt"].includes(path);
@@ -419,7 +537,7 @@ self.addEventListener("fetch", event => {
             const entry = state.entries.get(path || "index.html");
             if (!entry || url.search) return fetch(request);
             const saved = await cachedResource(state, entry);
-            return saved || await requestResource(state, entry, true);
+            return saved || await requestResource(state, entry, true, writing => event.waitUntil(writing));
         } catch (error) {
             console.warn("Resource request failed", path, error);
             return new Response("Resource unavailable", { status: 503 });
