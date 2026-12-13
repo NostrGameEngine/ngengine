@@ -32,15 +32,46 @@
 
 package org.teavm.classlib.java.util.concurrent;
 
+import java.util.Objects;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
-public class TFutureTask<V> implements TFuture<V> {
+public class TFutureTask<V> implements TFuture<V>, Runnable {
     
     private volatile boolean cancelled = false;
     private volatile boolean completed = false;
     private V result;
-    private Exception exception;
+    private Throwable exception;
+    private Callable<V> callable;
+    private Thread runner;
+
+    public TFutureTask() {
+    }
+
+    public TFutureTask(Callable<V> callable) {
+        this.callable = Objects.requireNonNull(callable);
+    }
+
+    @Override
+    public void run() {
+        Callable<V> action;
+        synchronized (this) {
+            if (callable == null || cancelled || completed) return;
+            action = callable;
+            callable = null;
+            runner = Thread.currentThread();
+        }
+        try {
+            setResult(action.call());
+        } catch (Throwable failure) {
+            setException(failure);
+        } finally {
+            synchronized (this) {
+                runner = null;
+            }
+        }
+    }
 
     /**
      * Attempts to cancel execution of this task. This attempt will fail if the
@@ -67,10 +98,10 @@ public class TFutureTask<V> implements TFuture<V> {
         if (completed || cancelled) {
             return false;
         }
-        if (mayInterruptIfRunning) {
-            // You can add interruption logic here if required.
-        }
         cancelled = true;
+        callable = null;
+        if (mayInterruptIfRunning && runner != null) runner.interrupt();
+        notifyAll();
         return true;
     }
 
@@ -94,7 +125,7 @@ public class TFutureTask<V> implements TFuture<V> {
      * @return {@code true} if this task completed
      */
     public synchronized boolean isDone() {
-        return completed;
+        return completed || cancelled;
     }
 
     /**
@@ -174,6 +205,7 @@ public class TFutureTask<V> implements TFuture<V> {
      *            the result of the computation
      */
     public synchronized void setResult(V result) {
+        if (completed || cancelled) return;
         this.result = result;
         completed = true;
         notifyAll();
@@ -186,7 +218,12 @@ public class TFutureTask<V> implements TFuture<V> {
      * @param exception
      *            the exception that occurred during computation
      */
-    public synchronized void setException(Exception exception) {
+    public void setException(Exception exception) {
+        setException((Throwable) exception);
+    }
+
+    protected synchronized void setException(Throwable exception) {
+        if (completed || cancelled) return;
         this.exception = exception;
         completed = true;
         notifyAll();

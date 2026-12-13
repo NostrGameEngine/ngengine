@@ -19,7 +19,7 @@ public final class LongPatch {
             throw new NumberFormatException("null");
         }
         if (radix < Character.MIN_RADIX || radix > Character.MAX_RADIX) {
-            throw new NumberFormatException("radix " + radix + " out of range");
+            throw new NumberFormatException(new StringBuilder("radix ").append(radix).append(" out of range").toString());
         }
         int length = value.length();
         if (length == 0) {
@@ -53,6 +53,6 @@ public final class LongPatch {
     }
 
     private static NumberFormatException invalidNumber(String value) {
-        return new NumberFormatException("For input string: \"" + value + "\"");
+        return new NumberFormatException(new StringBuilder("For input string: \"").append(value).append('"').toString());
     }
 }

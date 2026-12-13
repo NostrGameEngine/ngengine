@@ -130,43 +130,27 @@ public class TScheduledThreadPoolExecutor implements Executor {
     
 
     public <V> TFuture<V> schedule(Callable<V> callable, long delay, TimeUnit unit) {
-        if(delay == 0){ // shortcut for tasks without delay
-            TFutureTask<V> futureTask = new TFutureTask<V>();
-            try{
-                this.thread.execute(()->{
-                    try {
-                        V res = callable.call();
-                        futureTask.setResult(res);
-                    } catch (Exception e) {
-                        futureTask.setException(e);
-                    }
-                });
-            }catch(Exception e){
+        TFutureTask<V> futureTask = new TFutureTask<>(callable);
+        Runnable enqueue = () -> {
+            try {
+                thread.execute(futureTask::run);
+            } catch (RuntimeException e) {
                 futureTask.setException(e);
             }
+        };
+        if (delay == 0) {
+            enqueue.run();
             return futureTask;
         }
 
         long ms = unit.toMillis(delay);
-        TFutureTask<V> futureTask = new TFutureTask<V>();
         Thread t = new Thread(()->{ // ensure it runs on the teavms suspendable context
             try {
                 Thread.sleep(ms);
             } catch (InterruptedException e) {
                 e.printStackTrace();
             }
-            try{
-                this.thread.execute(()->{
-                    try {
-                        V res = callable.call();
-                        futureTask.setResult(res);
-                    } catch (Exception e) {
-                        futureTask.setException(e);
-                    }
-                });
-            }catch(Exception e){
-                futureTask.setException(e);
-            }
+            enqueue.run();
         });
         // get stacktrace
         StackTraceElement[] stack = Thread.currentThread().getStackTrace();
