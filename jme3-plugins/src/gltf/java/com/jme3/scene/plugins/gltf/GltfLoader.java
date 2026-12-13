@@ -1550,12 +1550,9 @@ public class GltfLoader implements AssetLoader {
         if (data == null) {
             return null;
         }
-        try {
-            T ret = type.cast(data[index]);
-            return ret;
-        } catch (ClassCastException e) {
-            return null;
-        }
+        // The nodes cache intentionally mixes spatials and joint wrappers.
+        Object value = data[index];
+        return type.isInstance(value) ? type.cast(value) : null;
     }
 
     public void addToCache(String name, int index, Object object, int maxLength) {
