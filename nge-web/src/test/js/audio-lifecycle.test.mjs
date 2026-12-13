@@ -89,6 +89,7 @@ test('context cleanup accepts sources that never started', () => {
 test('streamed PCM starts after priming, queues gaplessly and finishes only after drain', () => {
     const { call, events, nodes } = renderer();
     call('createAudioSource', 1, 3, true);
+    call('setAudioPositional', 1, 3, true);
     call('playAudioSource', 1, 3);
     const channels = [new Float32Array(400)];
     call('queueAudioChunk', 1, 3, channels, 8000);
@@ -106,6 +107,7 @@ test('streamed PCM starts after priming, queues gaplessly and finishes only afte
 test('stream pause and pitch changes keep unread samples and retire stale events', () => {
     const { call, events, nodes, audioContext } = renderer();
     call('createAudioSource', 1, 3, true);
+    call('setAudioPositional', 1, 3, true);
     call('playAudioSource', 1, 3);
     const channels = [new Float32Array(800)];
     call('queueAudioChunk', 1, 3, channels, 8000);
@@ -123,4 +125,59 @@ test('stream pause and pitch changes keep unread samples and retire stale events
     call('freeAudioSource', 1, 3);
     nodes[3].ended();
     assert.deepEqual(events, []);
+});
+
+test('scheduled music bridges a render stall and refills without restarting the track', () => {
+    const { call, events, nodes, audioContext } = renderer();
+    call('createAudioSource', 1, 3, true);
+    call('playAudioSource', 1, 3);
+    const pcm = [new Float32Array(500), new Float32Array(500)];
+    const submit = () => call('queueAudioChunk', 1, 3, pcm, 8000);
+    for (let i = 0; i < 15; ++i) submit();
+    assert.equal(nodes.length, 1, 'do not start music with less than the initial reserve');
+    submit();
+    assert.equal(nodes.length, 17);
+    // A long cold-start frame immediately after the first audible block.
+    audioContext.currentTime = nodes[1].when + 0.85;
+    for (let i = 16; i < 32; ++i) submit();
+    const scheduled = nodes.slice(1);
+    assert.equal(scheduled.length, 32);
+    // AudioContext keeps playing even while JavaScript cannot process ended events.
+    audioContext.currentTime = scheduled[0].when + 0.85;
+    for (const node of scheduled) {
+        if (node.when + 1 / 16 <= audioContext.currentTime) node.ended();
+    }
+    assert.equal(events.length, 13);
+    assert.ok(events.every(([kind]) => kind === 'audioChunkPlayed'));
+    for (let i = 0; i < 13; ++i) submit();
+    for (let i = 2; i < nodes.length; ++i) {
+        assert.ok(Math.abs(nodes[i].when - nodes[i - 1].when - 1 / 16) < 1e-8);
+    }
+});
+
+test('a short non-positional track starts at EOF even below the music priming threshold', () => {
+    const { call, nodes, events } = renderer();
+    call('createAudioSource', 1, 3, true);
+    call('playAudioSource', 1, 3);
+    call('queueAudioChunk', 1, 3, [new Float32Array(400)], 8000);
+    call('finishAudioStream', 1, 3);
+    assert.equal(nodes.length, 2);
+    nodes[1].ended();
+    assert.deepEqual(events, [['audioChunkPlayed', 1, 3, 400], ['audioSourceEnded', 1, 3]]);
+});
+
+test('four quarter-second blocks prime music and an underrun resumes with the first new block', () => {
+    const { call, nodes, audioContext } = renderer();
+    call('createAudioSource', 1, 3, true);
+    call('playAudioSource', 1, 3);
+    const submit = () => call('queueAudioChunk', 1, 3, [new Float32Array(2000)], 8000);
+    for (let i = 0; i < 3; ++i) submit();
+    assert.equal(nodes.length, 1);
+    submit();
+    assert.equal(nodes.length, 5);
+    audioContext.currentTime = nodes[4].when + 0.5;
+    for (const node of nodes.slice(1)) node.ended();
+    submit();
+    assert.equal(nodes.length, 6);
+    assert.equal(nodes[5].when, audioContext.currentTime + 0.015);
 });

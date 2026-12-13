@@ -63,8 +63,12 @@ import com.jme3.util.NativeObject;
 
 public class WebAudioRenderer implements AudioRenderer {
     private static final int SAMPLE_RATE = 44100;
-    private static final int STREAM_CHUNKS = 6;
-    private static final int CHUNKS_PER_SECOND = 16;
+    private static final int POSITIONAL_CHUNKS_PER_SECOND = 16;
+    private static final int MUSIC_CHUNKS_PER_SECOND = 4;
+    private static final int POSITIONAL_CHUNKS = 6;
+    private static final int MUSIC_CHUNKS = MUSIC_CHUNKS_PER_SECOND * 4;
+    private static final long REFILL_BUDGET_NS = 1_000_000;
+    private long audioTick;
 
     private AtomicInteger idCounter = new AtomicInteger(1);
     private Map<Integer, AudioSource> audioSourceIdMap = new HashMap<>();
@@ -88,15 +92,19 @@ public class WebAudioRenderer implements AudioRenderer {
         final AudioStream data;
         final int frameBytes;
         final byte[] pcm;
+        final int queueLimit;
         int pending;
         int bytes;
         long playedFrames;
         boolean finished;
+        long lastRefillTick;
 
-        StreamPlayback(AudioStream data) {
+        StreamPlayback(AudioStream data, boolean positional) {
             this.data = data;
             frameBytes = data.getChannels() * (data.getBitsPerSample() / 8);
-            pcm = new byte[Math.max(1, data.getSampleRate() / CHUNKS_PER_SECOND) * frameBytes];
+            int rate = positional ? POSITIONAL_CHUNKS_PER_SECOND : MUSIC_CHUNKS_PER_SECOND;
+            pcm = new byte[Math.max(1, data.getSampleRate() / rate) * frameBytes];
+            queueLimit = positional ? POSITIONAL_CHUNKS : MUSIC_CHUNKS;
         }
     }
 
@@ -349,7 +357,7 @@ public class WebAudioRenderer implements AudioRenderer {
                 AudioStream stream = (AudioStream) data;
                 if (!stream.isUpdateNeeded() && stream.isSeekable()) stream.setTime(0);
                 stream.clearUpdateNeeded();
-                streams.put(sourceId, new StreamPlayback(stream));
+                streams.put(sourceId, new StreamPlayback(stream, src.isPositional()));
             }
         } else {
             WebBinds.setAudioBuffer(getContextId(), sourceId, bufferId);
@@ -400,12 +408,26 @@ public class WebAudioRenderer implements AudioRenderer {
     @Override
     public void update(float tpf) {
         if (disposed) return;
-        for (Entry<Integer, StreamPlayback> entry : streams.entrySet()) {
-            int channel = entry.getKey();
+        ++audioTick;
+        long start = 0;
+        for (int i = 0, max = Math.min(4, streams.size()); i < max; i++) {
+            StreamPlayback stream = null;
+            int channel = -1;
+            for (Entry<Integer, StreamPlayback> entry : streams.entrySet()) {
+                StreamPlayback next = entry.getValue();
+                AudioSource source = audioSourceIdMap.get(entry.getKey());
+                if (source.getStatus() != Status.Playing || next.finished || next.lastRefillTick == audioTick
+                        || next.pending >= next.queueLimit) continue;
+                if (stream == null || next.pending < stream.pending
+                        || (next.pending == stream.pending && next.lastRefillTick < stream.lastRefillTick)) {
+                    stream = next;
+                    channel = entry.getKey();
+                }
+            }
+            if (stream == null) break;
+            if (i == 0) start = System.nanoTime();
+            stream.lastRefillTick = audioTick;
             AudioSource src = audioSourceIdMap.get(channel);
-            StreamPlayback stream = entry.getValue();
-            if (src.getStatus() != Status.Playing || stream.finished || stream.pending >= STREAM_CHUNKS) continue;
-
             AudioStream data = stream.data;
             boolean loop = src.isLooping() && data.isSeekable();
             boolean rewound = data.isEOF() && loop;
@@ -423,8 +445,8 @@ public class WebAudioRenderer implements AudioRenderer {
                 stream.finished = true;
                 WebBinds.finishAudioStream(ctxId, channel);
             }
-            // Decode at most one short PCM block per frame, even when starting a new track.
-            break;
+            // Don't let refilling a second stream compound a slow decode on the render thread.
+            if (System.nanoTime() - start >= REFILL_BUDGET_NS) break;
         }
         if (!listenerDirty || listener == null) return;
         listenerDirty = false;

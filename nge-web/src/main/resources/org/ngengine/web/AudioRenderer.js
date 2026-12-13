@@ -67,7 +67,7 @@ function createAudioSource(ctxId, id, streamed){
     ctx.nge.sources[id] ={
         node: streamed ? null : ctx.createBufferSource(),
         input: streamed ? ctx.createGain() : null,
-        stream: streamed ? { chunks: [], end: 0, finished: false } : null,
+        stream: streamed ? { chunks: [], end: 0, finished: false, primed: false } : null,
         panner: ctx.createPanner(),
         gain: ctx.createGain(),
 
@@ -193,9 +193,16 @@ function drainStream(ctxId, srcId, src) {
 function scheduleStream(ctxId, srcId, ctx, src) {
     const stream = src.stream;
     if (!src.started) return;
-    // Prime the stream with two blocks. Keep scheduling on the AudioContext clock
-    // so frame jitter below the buffer duration does not become an audible gap.
-    if (!stream.end && !stream.finished && stream.chunks.length < 2) return;
+    if (!stream.primed && !stream.finished) {
+        if (src.positional) {
+            if (stream.chunks.length < 2) return;
+        } else {
+            const queuedSeconds = stream.chunks.reduce((sum, chunk) => sum + chunk.buffer.duration, 0);
+            if (queuedSeconds < 0.999) return;
+        }
+    }
+    // Prime the first start only. After an underrun the next PCM is already late.
+    stream.primed = true;
     for (const chunk of stream.chunks) {
         if (chunk.node) continue;
         const node = ctx.createBufferSource();
