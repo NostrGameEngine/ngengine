@@ -18,7 +18,7 @@ nostradsSnapshot = "0.2.0-SNAPSHOT"
 saferallocSnapshot = "0.0.11"
 stbImageSnapshot = "2.30.6"
 stbTruetypeSnapshot = "0.7.0"
-nativeBootstrapSnapshot = "0.1.1"
+nativeBootstrapSnapshot = "0.1.6"
 basisUniversalSnapshot = "1.0.0-SNAPSHOT"
 
 # Release versions for NostrGameEngine libraries
@@ -40,7 +40,7 @@ nostrads = "0.2.6"
 saferalloc = "0.0.11"
 stbImage = "2.30.6"
 stbTruetype = "0.7.0"
-nativeBootstrap = "0.1.1"
+nativeBootstrap = "0.1.6"
 basisUniversal = "0.1"
 
 # Transitive dependency and build-tool versions

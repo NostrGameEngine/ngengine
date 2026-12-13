@@ -36,7 +36,6 @@ import org.junit.jupiter.api.io.TempDir;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.net.URI;
-import java.nio.file.DirectoryStream;
 import java.nio.file.FileSystem;
 import java.nio.file.FileSystems;
 import java.nio.file.Files;
@@ -46,7 +45,9 @@ import java.nio.file.attribute.AclEntryType;
 import java.nio.file.attribute.AclFileAttributeView;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.Locale;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import com.jme3.nativebootstrap.common.OperatingSystem;
 import com.jme3.nativebootstrap.directories.NativeDirectories;
@@ -84,10 +85,11 @@ class NativeLibraryExtractionTest {
                     () -> createDirectory(shared));
             assertTrue(failure.getCause().getMessage().contains(shared.toRealPath().toString()));
         } finally {
-            try (DirectoryStream<Path> children = Files.newDirectoryStream(shared)) {
-                for (Path child : children) Files.deleteIfExists(child);
+            try (Stream<Path> paths = Files.walk(shared)) {
+                for (Path path : paths.sorted(Comparator.reverseOrder()).collect(Collectors.toList())) {
+                    Files.deleteIfExists(path);
+                }
             }
-            Files.deleteIfExists(shared);
         }
     }
 
@@ -96,12 +98,8 @@ class NativeLibraryExtractionTest {
         URI zip = URI.create("jar:" + root.resolve("unsupported.zip").toUri());
         try (FileSystem fs = FileSystems.newFileSystem(zip, Collections.singletonMap("create", "true"))) {
             Path zipRoot = fs.getPath("/");
-            if (JmeSystem.getPlatform().getOs() == Platform.Os.Windows) {
-                // Native Bootstrap's Windows ACL path requires a File; ZipFS rejects that conversion.
-                assertThrows(UnsupportedOperationException.class, () -> createDirectory(zipRoot));
-            } else {
-                assertThrows(UncheckedIOException.class, () -> createDirectory(zipRoot));
-            }
+            // Native Bootstrap rejects non-file-backed paths before applying OS-specific permissions.
+            assertThrows(UncheckedIOException.class, () -> createDirectory(zipRoot));
             try (Stream<Path> entries = Files.walk(zipRoot)) {
                 // A failed permission check may leave an empty candidate, but cannot extract a file.
                 assertFalse(entries.anyMatch(Files::isRegularFile), "No native file may be extracted into ZipFS");
