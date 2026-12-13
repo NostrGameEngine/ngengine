@@ -17,14 +17,24 @@ function newId(){
 
 
 
-class ProxiedRTCDataChannel {
-    constructor(label, id, connId, parentP){
+class ProxiedRTCEventTarget extends EventTarget {
+    emit(type, fields) {
+        const event = Object.assign(new Event(type), fields);
+        this.dispatchEvent(event);
+        this["on" + type]?.(event);
+    }
+}
+
+class ProxiedRTCDataChannel extends ProxiedRTCEventTarget {
+    constructor(label, id, connId, parentP, options){
+        super();
         this.connId = connId;
         this.create = id == null;
         this.id = id || newId();
         this.label = label;        
         this.readyState = "connecting";
         this.parentP = parentP;
+        this.options = options;
         this.onopen = ()=>{};
         this.onclose = ()=>{};
         this.onmessage = (msg)=>{};
@@ -38,28 +48,22 @@ class ProxiedRTCDataChannel {
                 Binds.addEventListener("rtcOnDataChannelStateChange", (channelId, state) => {
                     if (channelId !== this.id) return;
                     this.readyState = state;
-                });
-                Binds.addEventListener("rtcOnDataChannelOpen", (channelId) => {
-                    if (channelId !== this.id) return;
-                    if (this.onopen) this.onopen();
-                });
-                Binds.addEventListener("rtcOnDataChannelClose", (channelId) => {
-                    if (channelId !== this.id) return;
-                     if (this.onclose) this.onclose();
+                    if (state === "open" || state === "closed") this.emit(state === "open" ? "open" : "close");
                 });
                 Binds.addEventListener("rtcOnDataChannelMessage", (channelId, data) => {
                     if (channelId !== this.id) return;
-                    if (this.onmessage) this.onmessage(data);
+                    this.emit("message", data);
                 });
                 Binds.addEventListener("rtcOnDataChannelError", (channelId, error) => {
                     if (channelId !== this.id) return;
                     console.log(error);
-                    if (this.onerror) this.onerror({
-                        error: error
-                    });
+                    this.emit("error", {error});
+                });
+                Binds.addEventListener("rtcOnDataChannelBufferedLow", channelId => {
+                    if (channelId === this.id) this.emit("bufferedamountlow");
                 });
                 if(this.create){
-                    await Binds.fireEvent("rtcCreateDataChannel", this.connId, this.id, this.label);
+                    await Binds.fireEvent("rtcCreateDataChannel", this.connId, this.id, this.label, this.options);
                 }
                 res();
             }catch(e){
@@ -94,9 +98,10 @@ class ProxiedRTCDataChannel {
 
 }
 
-class ProxiedRTCPeerConnection {
+class ProxiedRTCPeerConnection extends ProxiedRTCEventTarget {
     
     constructor(conf){
+        super();
         this.conf=conf;
         this.id = newId();
         this.connectionState="new";
@@ -116,26 +121,25 @@ class ProxiedRTCPeerConnection {
                 Binds.addEventListener("rtcOnConnectionStateChange", (connId, state) => {
                     if(connId !== this.id) return;
                     this.connectionState = state;
-                    if(this.onconnectionstatechange) this.onconnectionstatechange();
+                    this.emit("connectionstatechange");
                 }); 
                 Binds.addEventListener("rtcOnIceConnectionStateChange", (connId, state) => {
                     if(connId !== this.id) return;
                     this.iceConnectionState = state;
-                    if(this.oniceconnectionstatechange) this.oniceconnectionstatechange();
+                    this.emit("iceconnectionstatechange");
                 });
                 Binds.addEventListener("rtcOnIceCandidate", (connId, candidate) => {
                     if(connId !== this.id) return;
-                    if(this.onicecandidate) this.onicecandidate({
+                    this.emit("icecandidate", {
                         candidate: new ProxiedRTCIceCandidate(candidate)
                     });
                 });
                 Binds.addEventListener("rtcOnDataChannel", (connId, channelId, label, readyState) => {
                     if(connId !== this.id) return;
-                    const channel = new ProxiedRTCDataChannel(label, channelId, connId, this.init);
+                    const channel = new ProxiedRTCDataChannel(label, channelId, connId, this.b);
                     channel.readyState = readyState;
-                    if(this.ondatachannel) this.ondatachannel({
-                        channel: channel
-                    });
+                    channel.init();
+                    this.emit("datachannel", {channel});
                 });
                 await Binds.fireEvent("rtcCreatePeerConnection", this.id, this.conf);
                 res();
@@ -177,17 +181,18 @@ class ProxiedRTCPeerConnection {
     }
      
 
-    createDataChannel(label){
-        const dataChannel = new ProxiedRTCDataChannel(label, null, this.id, this.q);
+    createDataChannel(label, options){
+        const dataChannel = new ProxiedRTCDataChannel(label, null, this.id, this.init(), options);
+        dataChannel.enqueue(() => {});
         return dataChannel;
     }
 
     addIceCandidate(candidate){
         return this.enqueue(()=>{
             return Binds.fireEvent("rtcAddIceCandidate", this.id, {
-                candidate: candidate.options.candidate,
-                sdpMid: candidate.options.sdpMid,
-                sdpMLineIndex: candidate.options.sdpMLineIndex
+                candidate: candidate.candidate,
+                sdpMid: candidate.sdpMid,
+                sdpMLineIndex: candidate.sdpMLineIndex
             });
         });
     }
@@ -242,6 +247,7 @@ function bind(){
     };
 
     const bindChannel = (channelId, channel) => {
+        channel.onbufferedamountlow = () => Binds.notify("rtcOnDataChannelBufferedLow", channelId);
         channel.onopen = async (ev) => {
                     Binds.fireEvent("rtcOnDataChannelStateChange", channelId, channel.readyState);
         };
@@ -324,10 +330,10 @@ function bind(){
         });
     });
 
-    Binds.addEventListener("rtcCreateDataChannel", async (connId, channelId, label) => {
+    Binds.addEventListener("rtcCreateDataChannel", async (connId, channelId, label, options) => {
         const conn = await waitForResource(connId);
         if(!conn) return;
-        const channel = await conn.createDataChannel(label);
+        const channel = conn.createDataChannel(label, options);
         bindChannel(channelId, channel);
         resources[channelId] = channel;
     });
@@ -361,7 +367,7 @@ function bind(){
         const conn =  await waitForResource(connId);
         if(!conn) return;
         if(candidate){
-            conn.addIceCandidate(new RTCIceCandidate(candidate));
+            await conn.addIceCandidate(new RTCIceCandidate(candidate));
         }  
     });
 
