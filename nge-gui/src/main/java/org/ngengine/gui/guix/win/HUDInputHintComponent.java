@@ -76,10 +76,15 @@ import org.ngengine.gui.guix.containers.NPanel;
 import org.ngengine.gui.guix.containers.NRow;
 
 public class HUDInputHintComponent extends AbstractComponent implements LogicFragment, InputHandlerFragment {
+    private static final int CACHED_CHIPS = 32;
     private final LinkedHashMap<InputHintKey, String> hints = new LinkedHashMap<>();
+    private final LinkedHashMap<List<String>, NChip> chips = new LinkedHashMap<>(16, .75f, true);
+    private final ArrayList<NPanel> gaps = new ArrayList<>();
     private NHud attachedHud;
     private NPanel inputHintRoot;
+    private NRow inputHintRow;
     private boolean inputHintAttached;
+    private float hintScale;
     private String renderedInputHintSignature = "";
     private InputDevice activeDevice;
     private Integer activeInput;
@@ -92,22 +97,18 @@ public class HUDInputHintComponent extends AbstractComponent implements LogicFra
         }
         if (hint == null || hint.isBlank()) {
             if (hints.remove(key) != null) {
-                renderedInputHintSignature = "";
                 inputHintsDirty = true;
             }
             if (key.matches(activeDevice, activeInput)) {
                 activeInput = null;
                 inputHintsDirty = true;
             }
-            updateHud();
             return;
         }
         String trimmed = hint.trim();
         if (!trimmed.equals(hints.get(key))) {
             hints.put(key, trimmed);
-            renderedInputHintSignature = "";
             inputHintsDirty = true;
-            updateHud();
         }
     }
 
@@ -134,7 +135,6 @@ public class HUDInputHintComponent extends AbstractComponent implements LogicFra
         activeDevice = device;
         activeInput = input;
         inputHintsDirty = true;
-        updateHud();
     }
 
     public void showInputHintsForDevice(InputDevice device) {
@@ -144,13 +144,12 @@ public class HUDInputHintComponent extends AbstractComponent implements LogicFra
         activeDevice = device;
         activeInput = null;
         inputHintsDirty = true;
-        updateHud();
     }
 
     public void hideInputHints() {
         if (inputHintRoot != null && inputHintAttached) {
             inputHintRoot.removeFromParent();
-            inputHintRoot.clearChildren();
+            inputHintRow.clearChildren();
         }
         inputHintAttached = false;
         attachedHud = null;
@@ -168,6 +167,10 @@ public class HUDInputHintComponent extends AbstractComponent implements LogicFra
     protected void onDisable(ComponentManager mng) {
         hideInputHints();
         hints.clear();
+        chips.clear();
+        gaps.clear();
+        inputHintRoot = null;
+        inputHintRow = null;
         activeDevice = null;
         activeInput = null;
         inputHintsDirty = true;
@@ -175,6 +178,15 @@ public class HUDInputHintComponent extends AbstractComponent implements LogicFra
 
     @Override
     public void updateAppLogic(ComponentManager mng, float tpf) {
+        if (activeDevice == null) return;
+        float scale = NGEStyle.px(1f);
+        if (hintScale != scale) {
+            hintScale = scale;
+            chips.clear();
+            gaps.clear();
+            renderedInputHintSignature = "";
+            inputHintsDirty = true;
+        }
         NHud hud = currentHud();
         if (!inputHintsDirty && inputHintAttached && hud == attachedHud) {
             return;
@@ -227,10 +239,6 @@ public class HUDInputHintComponent extends AbstractComponent implements LogicFra
         return false;
     }
 
-    private void updateHud() {
-        updateHud(currentHud());
-    }
-
     private void updateHud(NHud hud) {
         if (hud == null) {
             return;
@@ -280,6 +288,8 @@ public class HUDInputHintComponent extends AbstractComponent implements LogicFra
         inputHintRoot.setBackground(null);
         inputHintRoot.setInsets(new Insets3f(0f, 0f, 0f, 0f));
         inputHintRoot.setPreferredSize(NGEStyle.px(420f), NGEStyle.px(34f));
+        inputHintRow = inputHintRoot.addRow(BorderLayout.Position.South);
+        inputHintRow.setFillMode(FillMode.None, FillMode.None);
     }
 
     private void renderInputHints(NHud hud, List<InputHintView> hints) {
@@ -294,25 +304,38 @@ public class HUDInputHintComponent extends AbstractComponent implements LogicFra
             return;
         }
         if (attachedHud != null && attachedHud != hud) {
-            hideInputHints();
-            ensureInputHintRoot();
+            inputHintRoot.removeFromParent();
+            inputHintAttached = false;
         }
 
-        inputHintRoot.clearChildren();
+        inputHintRow.clearChildren();
         float edgeInset = NGEStyle.px(14f);
         inputHintRoot.setInsets(new Insets3f(0f, edgeInset, edgeInset, 0f));
         renderedInputHintSignature = signature;
-        NRow row = inputHintRoot.addRow(BorderLayout.Position.South);
-        row.setFillMode(FillMode.None, FillMode.None);
         float totalWidth = 0f;
+        int gapIndex = 0;
         for (InputHintView hint : hints) {
             if (totalWidth > 0f) {
-                NPanel gap = spacer(NGEStyle.px(8f), NGEStyle.px(1f));
-                row.addChild(gap);
+                if (gapIndex == gaps.size()) gaps.add(spacer(NGEStyle.px(8f), NGEStyle.px(1f)));
+                inputHintRow.addChild(gaps.get(gapIndex++));
                 totalWidth += NGEStyle.px(8f);
             }
-            NChip chip = createInputHintChip(hint);
-            row.addChild(chip);
+            List<String> key = new ArrayList<>(hint.keys.size() * 4);
+            for (InputHintKey input : hint.keys) {
+                key.add(input.owner);
+                key.add(Integer.toString(input.input));
+                key.add(input.iconPath);
+                key.add(input.fallbackLabel);
+            }
+            NChip chip = chips.get(key);
+            if (chip == null) {
+                chip = createInputHintChip(hint);
+                chips.put(key, chip);
+                if (chips.size() > CACHED_CHIPS) chips.remove(chips.keySet().iterator().next());
+            } else {
+                chip.setText(hint.hint);
+            }
+            inputHintRow.addChild(chip);
             totalWidth += chip.getPreferredSize().x;
         }
         inputHintRoot.setPreferredSize(Math.max(NGEStyle.px(1f), totalWidth + edgeInset), NGEStyle.px(118f));

@@ -5,16 +5,6 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.jme3.asset.AssetManager;
-import com.jme3.audio.AudioRenderer;
-import com.jme3.system.AppSettings;
-import com.jme3.system.JmeContext;
-import com.jme3.system.JmeSystem;
-import com.jme3.system.JmeSystemDelegate;
-import java.io.IOException;
-import java.io.OutputStream;
-import java.net.URL;
-import java.nio.ByteBuffer;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
@@ -27,11 +17,7 @@ public class SelectorTest {
     @Test
     @SuppressWarnings({"rawtypes", "unchecked"})
     public void popupClickCommitsSelectedValueBeforeCollapse() {
-        JmeSystem.setSystemDelegate(new TestSystemDelegate());
-        AssetManager assets = JmeSystem.newAssetManager(
-            SelectorTest.class.getResource("/com/jme3/asset/Desktop.cfg")
-        );
-        NGEGui.initialize(assets);
+        HeadlessGuiTestSupport.initialize();
 
         TestSelector selector = new TestSelector(
             new VersionedList<>(List.of("1280 x 720", "1600 x 900"))
@@ -50,11 +36,7 @@ public class SelectorTest {
     @Test
     @SuppressWarnings({"rawtypes", "unchecked"})
     public void popupClickCommitsEvenWhenSelectionVersionWasAlreadyObserved() {
-        JmeSystem.setSystemDelegate(new TestSystemDelegate());
-        AssetManager assets = JmeSystem.newAssetManager(
-            SelectorTest.class.getResource("/com/jme3/asset/Desktop.cfg")
-        );
-        NGEGui.initialize(assets);
+        HeadlessGuiTestSupport.initialize();
 
         TestSelector selector = new TestSelector(
             new VersionedList<>(List.of("1280 x 720", "1600 x 900"))
@@ -75,11 +57,7 @@ public class SelectorTest {
 
     @Test
     public void selectablePredicateRejectsUnavailableValues() {
-        JmeSystem.setSystemDelegate(new TestSystemDelegate());
-        AssetManager assets = JmeSystem.newAssetManager(
-            SelectorTest.class.getResource("/com/jme3/asset/Desktop.cfg")
-        );
-        NGEGui.initialize(assets);
+        HeadlessGuiTestSupport.initialize();
 
         Selector<String> selector = new Selector<>(
             new VersionedList<>(List.of("Available", "Locked"))
@@ -94,11 +72,7 @@ public class SelectorTest {
 
     @Test
     public void hoverPreviewDoesNotPublishUntilTheRowIsActivated() {
-        JmeSystem.setSystemDelegate(new TestSystemDelegate());
-        AssetManager assets = JmeSystem.newAssetManager(
-            SelectorTest.class.getResource("/com/jme3/asset/Desktop.cfg")
-        );
-        NGEGui.initialize(assets);
+        HeadlessGuiTestSupport.initialize();
 
         TestSelector selector = new TestSelector(
             new VersionedList<>(List.of("Windowed", "Fullscreen"))
@@ -121,11 +95,7 @@ public class SelectorTest {
 
     @Test
     public void listBoxAutoHidesItsScrollBarOnlyWhenEveryRowFits() {
-        JmeSystem.setSystemDelegate(new TestSystemDelegate());
-        AssetManager assets = JmeSystem.newAssetManager(
-            SelectorTest.class.getResource("/com/jme3/asset/Desktop.cfg")
-        );
-        NGEGui.initialize(assets);
+        HeadlessGuiTestSupport.initialize();
 
         ListBox<String> list = new ListBox<>(new VersionedList<>(List.of("One", "Two")));
         list.setVisibleItems(2);
@@ -158,38 +128,4 @@ public class SelectorTest {
         }
     }
 
-    private static final class TestSystemDelegate extends JmeSystemDelegate {
-        @Override
-        public void writeImageFile(
-            OutputStream outStream,
-            String format,
-            ByteBuffer imageData,
-            int width,
-            int height
-        ) throws IOException {
-        }
-
-        @Override
-        public URL getPlatformAssetConfigURL() {
-            return SelectorTest.class.getResource("/com/jme3/asset/Desktop.cfg");
-        }
-
-        @Override
-        public JmeContext newContext(AppSettings settings, JmeContext.Type contextType) {
-            return null;
-        }
-
-        @Override
-        public AudioRenderer newAudioRenderer(AppSettings settings) {
-            return null;
-        }
-
-        @Override
-        public void initialize(AppSettings settings) {
-        }
-
-        @Override
-        public void showSoftKeyboard(boolean show) {
-        }
-    }
 }

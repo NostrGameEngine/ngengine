@@ -138,7 +138,14 @@ public class NChip extends NPanel {
         setPreferredSize(null);
         setContentInsets(new Insets3f(paddingY, paddingX, paddingY, paddingX));
 
-        label = new NLabel(text, labelId);
+        if (label == null) {
+            label = new NLabel(text, labelId);
+        } else {
+            // The label's measured size is constrained below. Remove that old
+            // constraint when the text or metrics change; keep the styled widget.
+            label.setPreferredSize(null);
+            if (!label.getText().equals(text)) label.setText(text);
+        }
         label.setInsets(new Insets3f(0f, leading != null ? gap : 0f, 0f, 0f));
         label.setTextHAlignment(textHAlignment);
         label.setTextVAlignment(VAlignment.Center);
