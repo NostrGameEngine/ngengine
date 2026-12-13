@@ -7,6 +7,15 @@ Nostr Game Engine (NGE) is a fork of [jMonkeyEngine](https://jmonkeyengine.org/)
 - **jme3-\*** modules: Core engine from upstream jMonkeyEngine (BSD 3-Clause License)
 - **nge-\*** modules: Nostr Game Engine extensions with Nostr/P2P features
 
+Run the relevant module tests first. For example:
+
+    ./gradlew :jme3-core:test :nge-world2d:test
+    node --test nge-web/src/test/js/*.test.mjs
+
+Add a regression test for behavior changes. For renderer and input work,
+distinguish headless tests from runs on a real graphics context or device.
+Do not treat skipped platform tasks as passing device tests.
+
 ## Build, Test, and Development Commands
 
 ### Building
@@ -23,7 +32,7 @@ Nostr Game Engine (NGE) is a fork of [jMonkeyEngine](https://jmonkeyengine.org/)
 ./gradlew :nge-core:build
 
 # Install to local Maven repository
-./gradlew install
+./gradlew publishToMavenLocal
 ```
 
 ### Testing
@@ -101,7 +110,7 @@ The project uses a multi-module Gradle structure:
 - `nge-gui` - GUI components
 - `nge-app` - Application framework
 - `nge-ads` - Advertising integration
-- `nge-web` - Web/browser support (TeaVM-based)
+- `nge-web` - Web/browser support (MokaVM/TeaVM-based)
 - `nge-world2d` - 2D world/tile support
 - `nge-android` - Android-specific NGE features
 
@@ -135,7 +144,7 @@ Components are mounted to entities and managed through `ComponentManager` with s
 
 - Desktop: LWJGL3 (`jme3-lwjgl3`)
 - Android: Custom Android backend (`jme3-android`, `nge-android`)
-- Web: TeaVM-based transpilation (`nge-web`, `nge-web-bullet`)
+- Web: MokaVM/TeaVM-based transpilation (`nge-web`, `nge-web-bullet`)
 - iOS: iOS backend (`jme3-ios`)
 
 ### Scene Graph and Rendering
@@ -222,10 +231,13 @@ dependencies {
 ### Java Version Requirements
 
 - **Compilation target**: Java 11 (for library artifacts)
-- **Test execution**: Java 21 (configured in common.gradle)
+- **Test execution**: JDK 25 (configured in common.gradle)
 - **Toolchain**: Gradle auto-provisions JDK via Foojay resolver
 
 ### Version Management
+
+Prefer the version catalog over hardcoded versions. Preserve the separation
+between development, release candidate and final release repositories.
 
 Version controlled by `version.gradle` and `gradle.properties`:
 - Base version: `gradle.properties` (`jmeVersion`)
@@ -245,7 +257,7 @@ The project can use pre-built natives or build from source:
 
 - **Desktop/jME3**: Extend `SimpleApplication` or `Application`
 - **Android**: Use Android-specific application classes
-- **Web**: TeaVM-compiled entry points
+- **Web**: MokaVM-compiled entry points
 
 ### Asset Paths
 
@@ -256,7 +268,7 @@ Assets are loaded via `AssetManager` with registered locators:
 
 ## Testing
 
-- Test framework: JUnit 4 (configured in common.gradle)
+- Test framework: JUnit Platform (configured in common.gradle)
 - Mocking: Mockito
 - Tests run headless: `java.awt.headless=true` is set
 - Test classes don't need to end in "Test" (style exception)
@@ -273,7 +285,7 @@ When working with Nostr features:
 ### Platform-Specific Code
 
 - Android native code: `jme3-android-native` (requires Android NDK)
-- Web builds: TeaVM-based, special considerations for threading and file I/O
+- Web builds: MokaVM/TeaVM-based, special considerations for threading and file I/O
 - Desktop: LWJGL3 is the primary backend (LWJGL 2 is deprecated)
 
 ### Build Properties
