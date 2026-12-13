@@ -1035,9 +1035,10 @@ public class Material implements CloneableSmartAsset, Cloneable, Savable {
         // Get world overrides
         SafeArrayList<MatParamOverride> overrides = geometry!=null ? geometry.getWorldMatParamOverrides() : null;
 
-        Shader shader = technique.makeCurrent(renderManager, overrides, null, null, rendererCaps);
-        updateShaderMaterialParameters(renderer, shader, overrides, null);
-        renderManager.getRenderer().setShader(shader);
+        Shader shader = technique.makeCurrent(renderManager, overrides, renderManager.getForcedMatParams(),
+                geometry == null ? null : geometry.getWorldLightList(), rendererCaps);
+        updateShaderMaterialParameters(renderer, shader, overrides, renderManager.getForcedMatParams());
+        renderManager.preloadShader(shader);
     }
 
     private void clearUniformsSetByCurrent(Shader shader) {

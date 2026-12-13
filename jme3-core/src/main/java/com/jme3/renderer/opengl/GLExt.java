@@ -96,6 +96,7 @@ public interface GLExt {
     public static final int GL_SRGB8_EXT = 0x8C41;
     public static final int GL_SYNC_FLUSH_COMMANDS_BIT = 0x1;
     public static final int GL_SYNC_GPU_COMMANDS_COMPLETE = 0x9117;
+    public static final int GL_COMPLETION_STATUS_KHR = 0x91B1;
     public static final int GL_TEXTURE_2D_ARRAY_EXT = 0x8C1A;
     public static final int GL_TEXTURE_2D_MULTISAMPLE = 0x9100;
     public static final int GL_TEXTURE_2D_MULTISAMPLE_ARRAY = 0x9102;

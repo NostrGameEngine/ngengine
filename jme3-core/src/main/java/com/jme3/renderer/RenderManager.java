@@ -75,6 +75,8 @@ import java.util.List;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
+import java.util.function.Consumer;
+import java.util.function.LongSupplier;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -103,6 +105,15 @@ public class RenderManager {
      */
     private static final int RESERVED_UNIFORMS_MAX = 16;
 
+    private static final int MAX_PRELOAD_COMPLETIONS = 64;
+    private static final long PRELOAD_TIMEOUT_NANOS = 2_000_000_000L;
+    private long renderedFrames;
+    private final LongSupplier preloadClock;
+    private final ArrayList<PreloadRequest> pendingPreloads = new ArrayList<>();
+    private final ArrayList<GpuCompletion> preloadCleanup = new ArrayList<>();
+    private Thread preloadOwner;
+    private Object preloadContext;
+    private boolean preloadContextKnown, preloadClosed, checkingPreloads;
     private final Renderer renderer;
     private final UniformBindingManager uniformBindingManager = new UniformBindingManager();
 
@@ -147,6 +158,11 @@ public class RenderManager {
      * @param renderer The low-level renderer implementation.
      */
     public RenderManager(Renderer renderer) {
+        this(renderer, System::nanoTime);
+    }
+
+    RenderManager(Renderer renderer, LongSupplier preloadClock) {
+        this.preloadClock = preloadClock;
         this.renderer = renderer;
         this.forcedOverrides.add(boundDrawBufferId);
         // register default pipeline context
@@ -1036,7 +1052,8 @@ public class RenderManager {
                     && mesh.getVertexCount() != 0
                     && mesh.getTriangleCount() != 0) {
                 for (VertexBuffer vb : mesh.getBufferList().getArray()) {
-                    if (vb.getData() != null && vb.getUsage() != VertexBuffer.Usage.CpuOnly) {
+                    if (vb.getData() != null && vb.getUsage() != VertexBuffer.Usage.CpuOnly
+                            && (vb.getId() == -1 || vb.isUpdateNeeded())) {
                         renderer.updateBufferData(vb);
                     }
                 }
@@ -1054,6 +1071,344 @@ public class RenderManager {
 
     public void preload(Texture tx) throws TextureUnitException{
         renderer.setTexture(0, tx);
+    }
+
+    /**
+     * Preloads a Spatial, Texture or Material and optionally waits for commands already
+     * submitted by that preload. A non-null listener is attempted exactly once on this
+     * render owner (or on the caller for an immediate rejection). Only GPU_COMPLETE
+     * acknowledges a signaled fence; no result promises physical residency or later lazy
+     * uploads. Pending requests are checked once per frame, for at most two seconds
+     * of monotonic time. Shader link status is first checked after a frame boundary.
+     * A paused host must resume frames or call cleanupPreloads.
+     *
+     * Null listeners use the legacy immediate preload path, without a fence or owner state.
+     * Preload failures are delivered to the listener and then rethrown. Fence/poll/cleanup
+     * failures are carried by the result; callback exceptions are logged and isolated.
+     *
+     * @param asset supported asset, or any unsupported/null value for immediate fallback
+     * @param listener optional completion listener
+     * @return owner-only cancellation handle, or null when listener is null
+     * @throws TextureUnitException the original checked texture-unit submission failure
+     */
+    public PreloadRequest preload(Object asset, Consumer<? super PreloadResult> listener) throws TextureUnitException {
+        if (listener == null) {
+            if (asset instanceof Spatial) preload((Spatial) asset);
+            else if (asset instanceof Texture) preload((Texture) asset);
+            else if (asset instanceof Material) preload((Material) asset);
+            return null;
+        }
+        PreloadRequest request = new PreloadRequest(listener);
+        if (preloadOwner != null && preloadOwner != Thread.currentThread()) {
+            IllegalStateException failure = new IllegalStateException("Preload render owner required");
+            completePreload(request, PreloadResult.Outcome.WRONG_THREAD, failure, false);
+            throw failure;
+        }
+        if (preloadClosed) {
+            completePreload(request, PreloadResult.Outcome.SHUTDOWN, null, false);
+            return request;
+        }
+        try {
+            if (!(asset instanceof Material || asset instanceof Texture || asset instanceof Spatial)) {
+                completePreload(request, PreloadResult.Outcome.UNSUPPORTED_INPUT, null, false);
+                return request;
+            }
+            if (asset instanceof Texture && ((Texture) asset).getImage() == null) {
+                completePreload(request, PreloadResult.Outcome.NON_WAITABLE, null, false);
+                return request;
+            }
+        } catch (RuntimeException | Error failure) {
+            completePreload(request, PreloadResult.Outcome.PRELOAD_FAILED, failure, false);
+            throw failure;
+        }
+        if (preloadOwner == null) preloadOwner = Thread.currentThread();
+        Object context = null;
+        Throwable contextFailure = null;
+        try {
+            context = observePreloadContext();
+        } catch (RuntimeException | Error failure) {
+            contextFailure = failure; // Waiting must not prevent an ordinary preload attempt.
+        }
+        // A context-retirement callback may have closed the manager reentrantly.
+        if (preloadClosed) {
+            completePreload(request, PreloadResult.Outcome.SHUTDOWN, null, false);
+            return request;
+        }
+        PreloadRequest previous = submittingPreload;
+        try {
+            submittingPreload = request;
+            if (asset instanceof Spatial) preload((Spatial) asset);
+            else if (asset instanceof Texture) preload((Texture) asset);
+            else preload((Material) asset);
+            request.submitted = true;
+        } catch (TextureUnitException | RuntimeException | Error failure) {
+            if (contextFailure != null && contextFailure != failure) failure.addSuppressed(contextFailure);
+            completePreload(request, PreloadResult.Outcome.PRELOAD_FAILED, failure, false);
+            throw failure;
+        } finally {
+            submittingPreload = previous;
+        }
+        if (contextFailure != null) {
+            completePreload(request, PreloadResult.Outcome.FAILED, contextFailure, false);
+            return request;
+        }
+        try {
+            if (preloadClosed) {
+                completePreload(request, PreloadResult.Outcome.SHUTDOWN, null, false);
+            } else if (observePreloadContext() != context) {
+                completePreload(request, PreloadResult.Outcome.CONTEXT_INVALIDATED, null, false);
+            } else if ((asset instanceof Spatial && !hasPreloadWork((Spatial) asset))
+                    || (asset instanceof Material && ((Material) asset).getActiveTechnique() != null
+                    && ((Material) asset).getActiveTechnique().getDef().isNoRender())) {
+                completePreload(request, PreloadResult.Outcome.NON_WAITABLE, null, false);
+            } else if (!renderer.supportsGpuCompletion()) {
+                completePreload(request, PreloadResult.Outcome.UNSUPPORTED, null, false);
+            } else if (pendingPreloads.size() + preloadCleanup.size() >= MAX_PRELOAD_COMPLETIONS) {
+                completePreload(request, PreloadResult.Outcome.POOL_FULL, null, false);
+            } else {
+                request.context = context;
+                request.ticket = renderer.insertGpuCompletion();
+                if (request.ticket == null) {
+                    completePreload(request, PreloadResult.Outcome.FAILED,
+                            new IllegalStateException("Renderer returned a null completion ticket"), false);
+                } else if (observePreloadContext() != context) {
+                    completePreload(request, PreloadResult.Outcome.CONTEXT_INVALIDATED, null, false);
+                } else {
+                    request.started = preloadClock.getAsLong();
+                    // Skip the end of the submission frame, even when the upload fence
+                    // signals immediately. The next frame is the first link poll.
+                    request.shaderPollFrame = renderedFrames + 2;
+                    // Detect terminal unsupported/error tickets immediately, without a second window.
+                    pollPreload(request);
+                    if (!request.done) {
+                        request.queued = true;
+                        pendingPreloads.add(request);
+                    }
+                }
+            }
+        } catch (RuntimeException | Error failure) {
+            completePreload(request, PreloadResult.Outcome.FAILED, failure, true);
+        }
+        return request;
+    }
+
+    private boolean hasPreloadWork(Spatial scene) {
+        if (scene instanceof Geometry) {
+            Geometry geometry = (Geometry) scene;
+            Technique technique = geometry.getMaterial().getActiveTechnique();
+            if (technique == null || !technique.getDef().isNoRender()) return true;
+            Mesh mesh = geometry.getMesh();
+            if (mesh != null && mesh.getVertexCount() != 0 && mesh.getTriangleCount() != 0) {
+                for (VertexBuffer buffer : mesh.getBufferList().getArray()) {
+                    if (buffer.getData() != null && buffer.getUsage() != VertexBuffer.Usage.CpuOnly) return true;
+                }
+            }
+            return false;
+        }
+        if (scene instanceof Node) {
+            for (Spatial child : ((Node) scene).getChildren()) {
+                if (hasPreloadWork(child)) return true;
+            }
+        }
+        return false;
+    }
+
+    /** Owner-only, idempotent cancellation; cancellation is never GPU completion. */
+    public final class PreloadRequest implements AutoCloseable {
+        private final ArrayList<Shader> shaders = new ArrayList<>();
+        private Consumer<? super PreloadResult> listener;
+        private GpuCompletion ticket;
+        private Object context;
+        private long started;
+        private long shaderPollFrame;
+        private boolean submitted, queued, done;
+
+        private PreloadRequest(Consumer<? super PreloadResult> listener) {
+            this.listener = listener;
+        }
+
+        public boolean isDone() { return done; }
+
+        @Override public void close() {
+            if (done) return;
+            if (preloadOwner != Thread.currentThread()) {
+                throw new IllegalStateException("Preload render owner required");
+            }
+            try {
+                boolean current = observePreloadContext() == context;
+                completePreload(this, current ? PreloadResult.Outcome.CANCELLED
+                        : PreloadResult.Outcome.CONTEXT_INVALIDATED, null, current);
+            } catch (RuntimeException | Error failure) {
+                completePreload(this, PreloadResult.Outcome.FAILED, failure, false);
+                throw failure;
+            }
+        }
+    }
+
+    private Object observePreloadContext() {
+        Object current = renderer.gpuCompletionContext();
+        if (!preloadContextKnown || preloadContext != current) {
+            preloadContextKnown = true;
+            preloadContext = current;
+            // Old native names belong to their renderer lifecycle, never its replacement.
+            preloadCleanup.clear();
+            for (PreloadRequest request : new ArrayList<>(pendingPreloads)) {
+                completePreload(request, PreloadResult.Outcome.CONTEXT_INVALIDATED, null, false);
+            }
+        }
+        return current;
+    }
+
+    private void pollPreload(PreloadRequest request) {
+        try {
+            if (renderer.gpuCompletionContext() != request.context) {
+                completePreload(request, PreloadResult.Outcome.CONTEXT_INVALIDATED, null, false);
+                return;
+            }
+            if (preloadClock.getAsLong() - request.started >= PRELOAD_TIMEOUT_NANOS) {
+                completePreload(request, PreloadResult.Outcome.TIMED_OUT, null, true);
+                return;
+            }
+            GpuCompletion.State state = request.ticket.poll(); // One zero-time renderer query.
+            if (renderer.gpuCompletionContext() != request.context || state == GpuCompletion.State.INVALIDATED) {
+                completePreload(request, PreloadResult.Outcome.CONTEXT_INVALIDATED, null, false);
+            } else if (preloadClock.getAsLong() - request.started >= PRELOAD_TIMEOUT_NANOS) {
+                // A zero-time query or context observation can return after an owner pause.
+                completePreload(request, PreloadResult.Outcome.TIMED_OUT, null, true);
+            } else if (state != GpuCompletion.State.PENDING) {
+                if (state == GpuCompletion.State.COMPLETE) {
+                    if (!request.shaders.isEmpty() && renderedFrames < request.shaderPollFrame) return;
+                    for (int i = request.shaders.size() - 1; i >= 0; i--) {
+                        if (!renderer.isShaderReady(request.shaders.get(i))) return;
+                        request.shaders.remove(i);
+                    }
+                }
+                PreloadResult.Outcome outcome = state == GpuCompletion.State.COMPLETE
+                        ? PreloadResult.Outcome.GPU_COMPLETE
+                        : state == GpuCompletion.State.UNSUPPORTED ? PreloadResult.Outcome.UNSUPPORTED
+                        : state == GpuCompletion.State.INVALIDATED ? PreloadResult.Outcome.CONTEXT_INVALIDATED
+                        : PreloadResult.Outcome.FAILED;
+                completePreload(request, outcome, null, state != GpuCompletion.State.INVALIDATED);
+            }
+        } catch (RuntimeException | Error failure) {
+            completePreload(request, PreloadResult.Outcome.FAILED, failure, true);
+        }
+    }
+
+    private void completePreload(PreloadRequest request, PreloadResult.Outcome outcome,
+                                 Throwable failure, boolean closeTicket) {
+        if (request.done) return;
+        request.done = true;
+        if (request.queued) {
+            pendingPreloads.remove(request);
+            request.queued = false;
+        }
+        GpuCompletion ticket = request.ticket;
+        Object ticketContext = request.context;
+        Consumer<? super PreloadResult> listener = request.listener;
+        request.ticket = null;
+        request.listener = null;
+        request.shaders.clear();
+        request.context = null;
+        Throwable cleanupFailure = null;
+        if (ticket != null && closeTicket) {
+            try {
+                if (renderer.gpuCompletionContext() != ticketContext) {
+                    outcome = PreloadResult.Outcome.CONTEXT_INVALIDATED;
+                    closeTicket = false;
+                } else if (outcome == PreloadResult.Outcome.GPU_COMPLETE
+                        && preloadClock.getAsLong() - request.started >= PRELOAD_TIMEOUT_NANOS) {
+                    outcome = PreloadResult.Outcome.TIMED_OUT;
+                }
+            } catch (RuntimeException | Error contextFailure) {
+                if (failure == null) failure = contextFailure;
+                else if (failure != contextFailure) failure.addSuppressed(contextFailure);
+                outcome = PreloadResult.Outcome.FAILED;
+                closeTicket = false; // Unknown ownership: leave the handle with its renderer.
+            }
+        }
+        try {
+            if (ticket != null && closeTicket) ticket.close();
+        } catch (RuntimeException | Error problem) {
+            cleanupFailure = problem;
+            preloadCleanup.add(ticket); // Same shared 64-slot bound; retry on subsequent frames.
+        } finally {
+            try {
+                listener.accept(new PreloadResult(outcome, request.submitted, failure, cleanupFailure));
+            } catch (RuntimeException | Error callbackFailure) {
+                logger.log(Level.WARNING, "Preload completion listener failed", callbackFailure);
+            }
+        }
+    }
+
+    private void checkPreloadCompletions() {
+        if (checkingPreloads || pendingPreloads.isEmpty() && preloadCleanup.isEmpty()) return;
+        if (preloadOwner != Thread.currentThread()) {
+            throw new IllegalStateException("Preload render owner required");
+        }
+        checkingPreloads = true;
+        try {
+            ArrayList<PreloadRequest> initial = new ArrayList<>(pendingPreloads);
+            observePreloadContext();
+            for (GpuCompletion ticket : new ArrayList<>(preloadCleanup)) {
+                try { ticket.close(); preloadCleanup.remove(ticket); }
+                catch (RuntimeException | Error failure) {
+                    logger.log(Level.WARNING, "Preload ticket cleanup failed; renderer retains ownership", failure);
+                }
+            }
+            for (PreloadRequest request : initial) {
+                if (!request.done) pollPreload(request);
+            }
+        } catch (RuntimeException | Error failure) {
+            for (PreloadRequest request : new ArrayList<>(pendingPreloads)) {
+                completePreload(request, PreloadResult.Outcome.FAILED, failure, false);
+            }
+            preloadCleanup.clear(); // Renderer owns handles that cannot safely be queried here.
+            logger.log(Level.WARNING, "Preload completion lifecycle check failed", failure);
+        } finally {
+            checkingPreloads = false;
+        }
+    }
+
+    /**
+     * Completes pending listeners before renderer teardown. Manually hosted managers must
+     * call this on their render owner before disposing the renderer; LegacyApplication does.
+     * Reentrant requests receive SHUTDOWN immediately. Existing legacy preloads stay usable.
+     */
+    public void cleanupPreloads() {
+        if (preloadOwner != null && preloadOwner != Thread.currentThread()) {
+            throw new IllegalStateException("Preload render owner required");
+        }
+        preloadClosed = true;
+        try {
+            observePreloadContext();
+            for (PreloadRequest request : new ArrayList<>(pendingPreloads)) {
+                completePreload(request, PreloadResult.Outcome.SHUTDOWN, null, true);
+            }
+            for (GpuCompletion ticket : new ArrayList<>(preloadCleanup)) {
+                try { ticket.close(); }
+                catch (RuntimeException | Error failure) {
+                    logger.log(Level.WARNING, "Preload shutdown cleanup failed; renderer retains ownership", failure);
+                }
+            }
+        } catch (RuntimeException | Error failure) {
+            for (PreloadRequest request : new ArrayList<>(pendingPreloads)) {
+                completePreload(request, PreloadResult.Outcome.SHUTDOWN, failure, false);
+            }
+            logger.log(Level.WARNING, "Preload shutdown context check failed", failure);
+        } finally {
+            preloadCleanup.clear();
+        }
+    }
+
+    private PreloadRequest submittingPreload;
+
+    public void preloadShader(Shader shader) {
+        if (submittingPreload == null || !renderer.supportsGpuCompletion()) {
+            renderer.setShader(shader);
+        } else if (renderer.preloadShader(shader) && !submittingPreload.shaders.contains(shader)) {
+            submittingPreload.shaders.add(shader);
+        }
     }
 
     public void preload(Material mat){
@@ -1570,6 +1925,15 @@ public class RenderManager {
      *     FrameBuffer, false to skip them
      */
     public void render(float tpf, boolean mainFrameBufferActive) {
+        try {
+            renderFrame(tpf, mainFrameBufferActive);
+        } finally {
+            renderedFrames++;
+            checkPreloadCompletions();
+        }
+    }
+
+    private void renderFrame(float tpf, boolean mainFrameBufferActive) {
         if (renderer instanceof NullRenderer) {
             return;
         }

@@ -57,6 +57,12 @@ import java.util.EnumSet;
  * @author Kirill Vainer
  */
 public interface Renderer {
+    /** Submit a shader for preload. True means its link result must still be polled. */
+    default boolean preloadShader(Shader shader) { setShader(shader); return false; }
+    default boolean isShaderReady(Shader shader) { return true; }
+    default boolean supportsGpuCompletion() { return false; }
+    default Object gpuCompletionContext() { return this; }
+    default GpuCompletion insertGpuCompletion() { return GpuCompletion.UNSUPPORTED; }
 
     /**
      * Detects available capabilities of the GPU.

@@ -975,6 +975,8 @@ public final class GLRenderer implements Renderer {
     @SuppressWarnings("fallthrough")
     @Override
     public void initialize() {
+        invalidateOwnedCompletions();
+        completionOwner = Thread.currentThread();
         loadCapabilities();
         context.resetBufferObjectBindings(
                 limits.getOrDefault(Limits.UniformBufferObjectMaxBindings, 0),
@@ -1070,6 +1072,8 @@ public final class GLRenderer implements Renderer {
 
     @Override
     public void resetGLObjects() {
+        invalidateOwnedCompletions();
+        completionOwner = Thread.currentThread();
         logger.log(Level.FINE, "Resetting objects and invalidating state");
         objManager.resetObjects();
         for (IntMap.Entry<FrameBufferState> entry : frameBufferStates) {
@@ -1086,6 +1090,14 @@ public final class GLRenderer implements Renderer {
     @Override
     public void cleanup() {
         gpuInfo = GpuInfo.NONE;
+        for (OwnedCompletion ticket : new ArrayList<>(ownedCompletions)) {
+            try {
+                ticket.close();
+            } catch (RuntimeException failure) {
+                logger.log(Level.WARNING, "GPU completion cleanup failed; ownership retained", failure);
+            }
+        }
+        invalidateOwnedCompletions(); // Context retirement: failed deletes are not completion acknowledgements.
         logger.log(Level.FINE, "Deleting objects and invalidating state");
         texUtil.cleanup();
         objManager.deleteAllObjects(this);
@@ -2206,6 +2218,13 @@ public final class GLRenderer implements Renderer {
         gl.glShaderSource(id, new String[]{ stringBuf.toString() }, intBuf1);
         gl.glCompileShader(id);
 
+        if (submittingParallelShader || caps.contains(Caps.WebGL)) {
+            // Link status reports compile failures too. On WebGL, querying each
+            // stage here can wait for compilation and serialize browser/driver work.
+            source.clearUpdateNeeded();
+            return;
+        }
+
         gl.glGetShader(id, GL.GL_COMPILE_STATUS, intBuf1);
 
         boolean compiledOK = intBuf1.get(0) == GL.GL_TRUE;
@@ -2241,7 +2260,109 @@ public final class GLRenderer implements Renderer {
         }
     }
 
+    private final java.util.Set<OwnedCompletion> ownedCompletions = new java.util.HashSet<>();
+    private Thread completionOwner;
+    private Object completionContext = new Object();
+    @Override public Object gpuCompletionContext() { return completionContext; }
+    private void invalidateOwnedCompletions() {
+        pendingLinks.clear();
+        failedLinks.clear();
+        completionContext = new Object();
+        for (OwnedCompletion ticket : ownedCompletions) { ticket.sync = null; ticket.state = com.jme3.renderer.GpuCompletion.State.INVALIDATED; }
+        ownedCompletions.clear(); completionOwner = null;
+    }
+    private void requireCompletionOwner() {
+        if (completionOwner != Thread.currentThread()) throw new IllegalStateException("GPU completion renderer owner required");
+    }
+    @Override public boolean supportsGpuCompletion() {
+        return completionOwner != null && glext != null && (caps.contains(Caps.OpenGL32) || caps.contains(Caps.OpenGLES30));
+    }
+    @Override public com.jme3.renderer.GpuCompletion insertGpuCompletion() {
+        requireCompletionOwner();
+        if (!supportsGpuCompletion()) return com.jme3.renderer.GpuCompletion.UNSUPPORTED;
+        if (ownedCompletions.size() >= 64) return com.jme3.renderer.GpuCompletion.FAILED;
+        try {
+            Object sync = glext.glFenceSync(GLExt.GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+            if (sync == null || sync instanceof Number && ((Number) sync).longValue() == 0)
+                return com.jme3.renderer.GpuCompletion.FAILED;
+            OwnedCompletion ticket = new OwnedCompletion(sync); ownedCompletions.add(ticket); return ticket;
+        } catch (RuntimeException unsupportedOrFailed) { return com.jme3.renderer.GpuCompletion.FAILED; }
+    }
+    private final class OwnedCompletion implements com.jme3.renderer.GpuCompletion {
+        private final Thread owner = Thread.currentThread();
+        private Object sync;
+        private State state = State.PENDING;
+        private boolean flush = true;
+        OwnedCompletion(Object sync) { this.sync = sync; }
+        private void own() { if (owner != Thread.currentThread()) throw new IllegalStateException("GPU completion ticket owner required"); }
+        @Override public State poll() {
+            own();
+            if (state != State.PENDING) return state;
+            try {
+                int result = glext.glClientWaitSync(sync, flush ? GLExt.GL_SYNC_FLUSH_COMMANDS_BIT : 0, 0L);
+                flush = false;
+                if (result == GLExt.GL_ALREADY_SIGNALED || result == GLExt.GL_CONDITION_SATISFIED) state = State.COMPLETE;
+                else if (result != GLExt.GL_TIMEOUT_EXPIRED) state = State.FAILED;
+            } catch (RuntimeException failure) { state = State.FAILED; }
+            return state;
+        }
+        @Override public void close() {
+            own();
+            if (sync == null) return;
+            // On failure retain the native handle in the renderer's bounded ownership set.
+            glext.glDeleteSync(sync); sync = null; state = State.CLOSED; ownedCompletions.remove(this);
+        }
+    }
+
+    private final java.util.Set<Shader> pendingLinks = java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>());
+    private final java.util.Map<Shader, RendererException> failedLinks = new java.util.WeakHashMap<>();
+    private boolean submittingParallelShader;
+
+    @Override public boolean preloadShader(Shader shader) {
+        if (pendingLinks.contains(shader)) return true;
+        if (shader.getId() >= 0 || (!supportsGpuCompletion() && !supportsParallelShaderCompile())) {
+            setShader(shader);
+            return false;
+        }
+        submittingParallelShader = true;
+        try {
+            updateShaderData(shader);
+            return true;
+        } finally {
+            submittingParallelShader = false;
+        }
+    }
+
+    @Override public boolean isShaderReady(Shader shader) {
+        RendererException failure = failedLinks.get(shader);
+        if (failure != null) throw failure;
+        if (!pendingLinks.contains(shader)) return true;
+        if (supportsParallelShaderCompile()) {
+            gl.glGetProgram(shader.getId(), GLExt.GL_COMPLETION_STATUS_KHR, intBuf1);
+            if (intBuf1.get(0) == 0) return false;
+        }
+        // Without KHR the caller has already observed the upload fence. LINK_STATUS is
+        // still the only portable check for a link failure and can block on some drivers.
+        updateShaderData(shader);
+        return true;
+    }
+
+    private boolean supportsParallelShaderCompile() {
+        return hasAnyExtension("GL_KHR_parallel_shader_compile", "GL_ARB_parallel_shader_compile");
+    }
+
     public void updateShaderData(Shader shader) {
+        RendererException failure = failedLinks.get(shader);
+        if (failure != null) throw failure;
+        if (pendingLinks.remove(shader)) {
+            try {
+                finishShaderLink(shader, shader.getId(), false);
+            } catch (RendererException linkFailure) {
+                failedLinks.put(shader, linkFailure);
+                throw linkFailure;
+            }
+            return;
+        }
         int id = shader.getId();
         boolean needRegister = false;
         if (id == -1) {
@@ -2282,17 +2403,30 @@ public final class GLRenderer implements Renderer {
         // Link shaders to program
         gl.glLinkProgram(id);
 
+        if (submittingParallelShader) {
+            objManager.registerObject(shader);
+            statistics.onNewShader();
+            pendingLinks.add(shader);
+            return;
+        }
+        finishShaderLink(shader, id, needRegister);
+    }
+
+    private void finishShaderLink(Shader shader, int id, boolean needRegister) {
         // Check link status
         gl.glGetProgram(id, GL.GL_LINK_STATUS, intBuf1);
         boolean linkOK = intBuf1.get(0) == GL.GL_TRUE;
         String infoLog = null;
 
         if (VALIDATE_SHADER || !linkOK) {
-            gl.glGetProgram(id, GL.GL_INFO_LOG_LENGTH, intBuf1);
-            int length = intBuf1.get(0);
-            if (length > 3) {
-                // get infos
-                infoLog = gl.glGetProgramInfoLog(id, length);
+            if (caps.contains(Caps.WebGL)) {
+                // WebGL exposes the string, not GL_INFO_LOG_LENGTH.
+                String log = gl.glGetProgramInfoLog(id, 0);
+                if (log != null && !log.isBlank()) infoLog = log;
+            } else {
+                gl.glGetProgram(id, GL.GL_INFO_LOG_LENGTH, intBuf1);
+                int length = intBuf1.get(0);
+                if (length > 3) infoLog = gl.glGetProgramInfoLog(id, length);
             }
         }
 
@@ -2312,6 +2446,15 @@ public final class GLRenderer implements Renderer {
                 resetUniformLocations(shader);
             }
         } else {
+            if (caps.contains(Caps.WebGL)) {
+                for (ShaderSource source : shader.getSources()) {
+                    String compilerLog = gl.glGetShaderInfoLog(source.getId(), 0);
+                    if (compilerLog != null && !compilerLog.isBlank()) {
+                        logger.log(Level.WARNING, "{0} compiler log:\n{1}",
+                                new Object[]{source.getName(), compilerLog});
+                    }
+                }
+            }
             if (infoLog != null) {
                 throw new RendererException("Shader failed to link, shader:" + shader + "\n" + infoLog);
             } else {
@@ -2354,6 +2497,8 @@ public final class GLRenderer implements Renderer {
 
     @Override
     public void deleteShader(Shader shader) {
+        pendingLinks.remove(shader);
+        failedLinks.remove(shader);
         if (shader.getId() == -1) {
             logger.warning("Shader is not uploaded to GPU, cannot delete.");
             return;
