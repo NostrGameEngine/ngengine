@@ -309,6 +309,9 @@ public class IGLESContext implements JmeContext {
         if (!renderFrameWithBlitSrgbConversion()) {
             listener.update();
         }
+        if (!renderable.get()) {
+            return;
+        }
         if (autoFlush && allowSwapBuffers) {
             LibJGLIOSEglBridge.swapBuffers();
         }
@@ -688,12 +691,19 @@ public class IGLESContext implements JmeContext {
         renderer.setMainFrameBufferOverride(linearFrameBuffer);
         try {
             listener.update();
+            // An application can stop from an input callback inside update().
+            // destroy() clears the renderer and releases the blit resources.
+            if (!renderable.get() || renderer == null || application == null) {
+                return true;
+            }
             FrameBuffer currentMainFramebuffer = renderer.getMainFrameBufferOverride();
             if (currentMainFramebuffer != linearFrameBuffer) {
                 restoreMainFramebuffer = currentMainFramebuffer;
             }
         } finally {
-            renderer.setMainFrameBufferOverride(restoreMainFramebuffer);
+            if (renderable.get() && renderer != null) {
+                renderer.setMainFrameBufferOverride(restoreMainFramebuffer);
+            }
         }
 
         renderer.setMainFrameBufferOverride(null);
