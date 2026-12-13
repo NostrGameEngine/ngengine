@@ -33,10 +33,7 @@
 package org.ngengine.components.jme3;
 
 import com.jme3.app.Application;
-import com.jme3.material.Material;
-import com.jme3.renderer.RenderManager;
-import com.jme3.scene.Spatial;
-import com.jme3.texture.Texture;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import java.util.logging.Level;
@@ -51,14 +48,13 @@ import org.ngengine.components.runners.ComponentLoader;
 import org.ngengine.runner.MainThreadRunner;
 import org.ngengine.runner.Runner;
 import org.ngengine.store.DataStore;
-import org.ngengine.store.DataStoreProvider;
 
 /**
  * load components by connecting them to JME3 application resources.
  */
 public class AppComponentLoader implements ComponentLoader {
 
-    private static final Logger log = Logger.getLogger(AppComponentInitializer.class.getName());
+    private static final Logger log = Logger.getLogger(AppComponentLoader.class.getName());
 
     private final Application app;
     private final AsyncAssetManager assetManager;
@@ -70,80 +66,86 @@ public class AppComponentLoader implements ComponentLoader {
         this.assetManager = AsyncAssetManager.of(app.getAssetManager(), app);
     }
 
-    protected void preload(Object obj) {
+    protected void preload(Object obj, Consumer<Throwable> finished) {
         try {
-            RenderManager rm = app.getRenderManager();
-            if (obj instanceof Texture) {
-                rm.preload((Texture) obj);
-            } else if (obj instanceof Material) {
-                rm.preload((Material) obj);
-            } else if (obj instanceof Spatial) {
-                rm.preload((Spatial) obj);
-            }
+            app.getRenderManager().preload(obj, result -> {
+                switch (result.outcome()) {
+                    case GPU_COMPLETE:
+                    case UNSUPPORTED:
+                    case NON_WAITABLE:
+                    case UNSUPPORTED_INPUT:
+                        finished.accept(null);
+                        break;
+                    default:
+                        finished.accept(result.failure() != null ? result.failure()
+                            : new IllegalStateException("GPU preload: " + result.outcome()));
+                }
+            });
         } catch (Exception e) {
-            log.log(Level.WARNING, "Failed to preload asset: " + obj, e);
+            // Submission errors can be both delivered to the listener and rethrown.
+            finished.accept(e);
         }
+    }
+
+    static final class LoadCompletion {
+        private final AtomicInteger pending = new AtomicInteger(1);
+        private final Runnable ready;
+        LoadCompletion(Runnable ready) { this.ready = ready; }
+        void reserve() {
+            int current;
+            do {
+                current = pending.get();
+                if (current == 0) throw new IllegalStateException("Asset loading has already finished");
+            } while (!pending.compareAndSet(current, current + 1));
+        }
+        void done() { if (pending.decrementAndGet() == 0) ready.run(); }
     }
 
     @Override
     public int load(ComponentManager mng, Component fragment, Runnable markReady) {
-        AtomicInteger i = new AtomicInteger(0);
-
-        DataStoreProvider dsp = mng.getDataStoreProvider();
-        DataStore assetCache = dsp.getCacheStore("assetCache");
-
-        Consumer<Object> preload = obj -> {
-            // i.incrementAndGet();
-            this.mainRunner.run(() -> {
-                    if (obj != null) {
-                        preload(obj);
-                    }
-                    // markReady.run();
-                });
+        DataStore assetCache = mng.getDataStoreProvider().getCacheStore("assetCache");
+        LoadCompletion load = new LoadCompletion(markReady);
+        Consumer<Throwable> failed = error -> {
+            log.log(Level.WARNING, "Asset load failed in " + fragment.getClass().getName(), error);
+            if (fragment instanceof AsyncAssetLoadingFragment) {
+                ((AsyncAssetLoadingFragment) fragment).onAssetLoadFailed(error);
+            }
         };
-
-        if (fragment instanceof AssetLoadingFragment) {
-            i.incrementAndGet();
-            AssetLoadingFragment f = (AssetLoadingFragment) fragment;
-
-            f.loadAssets(mng, assetManager, assetCache, preload);
-            markReady.run();
-        }
-        if ((fragment instanceof AsyncAssetLoadingFragment)) {
-            i.incrementAndGet();
-            AsyncAssetLoadingFragment f = (AsyncAssetLoadingFragment) fragment;
-            assetManager.runInLoaderThread(
-                am -> {
-                    f.loadAssetsAsync(mng, assetManager, assetCache, preload);
-
+        Consumer<Object> preload = obj -> {
+            if (obj == null) return;
+            load.reserve(); // Reserve on the caller, before the loader can return.
+            AtomicBoolean delivered = new AtomicBoolean();
+            Consumer<Throwable> finish = error -> {
+                if (!delivered.compareAndSet(false, true)) return;
+                try { if (error != null) failed.accept(error); }
+                finally { load.done(); }
+            };
+            try {
+                mainRunner.run(() -> preload(obj, finish));
+            } catch (RuntimeException | Error error) {
+                if (delivered.compareAndSet(false, true)) load.done();
+                throw error; // The enclosing load will report the submission failure.
+            }
+        };
+        try {
+            if (fragment instanceof AssetLoadingFragment) {
+                ((AssetLoadingFragment) fragment).loadAssets(mng, assetManager, assetCache, preload);
+            }
+            if (fragment instanceof AsyncAssetLoadingFragment) {
+                AsyncAssetLoadingFragment f = (AsyncAssetLoadingFragment) fragment;
+                load.reserve();
+                assetManager.runInLoaderThread(f.prioritizeAssetLoad(), am -> {
+                    f.loadAssetsAsync(mng, am, assetCache, preload);
                     return null;
-                },
-                (d, err) -> {
-                    if (err != null) {
-                        log.log(
-                            Level.SEVERE,
-                            "Error during async asset loading in fragment: " + f.getClass().getSimpleName(),
-                            err
-                        );
-                    }
-                    markReady.run();
-                }
-            );
+                }, (unused, error) -> {
+                    try { if (error != null) failed.accept(error); }
+                    finally { load.done(); }
+                });
+            }
+        } finally {
+            load.done();
         }
-
-        if (fragment instanceof MainViewPortFragment) {
-            i.incrementAndGet();
-            // MainViewPortFragment f = (MainViewPortFragment) fragment;
-            // FilterPostProcessor fpp = Utils.getFilterPostProcessor(
-            //     app.getContext().getSettings(),
-            //     assetManager,
-            //     app.getViewPort()
-            // );
-            // f.loadMainViewPortFilterPostprocessor(assetManager, fpp);
-            markReady.run();
-        }
-
-        return i.get();
+        return 1; // The mount counts a fixed number of external callbacks, not a live AtomicInteger.
     }
 
     @Override

@@ -42,20 +42,23 @@ import org.ngengine.store.DataStore;
  * components that need to load assets without blocking the main thread.
  */
 public interface AsyncAssetLoadingFragment extends Fragment {
+    /** Whether a pending visual handoff depends on this asset. Ordinary loads stay FIFO. */
+    default boolean prioritizeAssetLoad() { return false; }
+
+    /** Called on the application thread before activation on a load or GPU preload failure. */
+    default void onAssetLoadFailed(Throwable error) {}
     /**
      * This method is called from the asset loader thread and can be used to load and transform assets
      * asynchronously, without blocking the main thread.
      *
-     * A component implementing this fragment will stay in "pending" state until the
-     * {@link #loadAssetsAsync(AsyncAssetManager)} method completes its execution and they are subsequently
-     * enabled by the component manager.
+     * The component remains pending until this method returns and all preloads it requested have
+     * reported completion. Call the consumer before returning; do not retain it for later callbacks.
+     * Without GPU completion support an ordinary preload is submitted without waiting for a fence.
      *
      * <p>
      * <strong>Thread Safety Warning:</strong> This method executes on a background thread. You must not
-     * modify the scene graph or access other thread-unsafe objects from this method. Instead, as a rule of
-     * thumb, you should only load assets here and pass them to the
-     * {@link org.ngengine.components.Component#onEnable(org.ngengine.components.ComponentManager, org.ngengine.components.Runner, org.ngengine.components.DataStoreProvider, boolean, Object)}
-     * method using class fields.
+     * modify the live scene graph or access shared mutable objects from this method. Configure only
+     * isolated assets here, then pass them to the component's activation method using fields.
      * </p>
      *
      * @param mng the ComponentManager instance

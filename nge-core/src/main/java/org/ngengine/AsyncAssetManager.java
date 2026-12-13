@@ -52,6 +52,7 @@ import com.jme3.shader.ShaderGenerator;
 import com.jme3.texture.Texture;
 import java.io.Closeable;
 import java.io.InputStream;
+import java.util.ArrayDeque;
 import java.util.EnumSet;
 import java.util.Map;
 import java.util.WeakHashMap;
@@ -80,6 +81,7 @@ public class AsyncAssetManager implements AssetManager, Closeable {
 
     private static final Map<AssetManager, AsyncAssetManager> asyncManagers = new WeakHashMap<>();
     protected final AssetManager assetManager;
+    private final ArrayDeque<Runnable> priorityLoads = new ArrayDeque<>();
     private final ExecutorService assetLoaderThread = Executors.newFixedThreadPool(
         1,
         r -> {
@@ -124,7 +126,22 @@ public class AsyncAssetManager implements AssetManager, Closeable {
     }
 
     public <T> void runInLoaderThread(Function<AsyncAssetManager, T> function, BiConsumer<T, Throwable> callback) {
-        assetLoaderThread.execute(() -> {
+        submitLoaderTask(false, function, callback);
+    }
+
+    /** Prioritized loads can pass pending ordinary loads, but never interrupt a running load. */
+    public <T> void runInLoaderThread(boolean priority, Function<AsyncAssetManager, T> function,
+            BiConsumer<T, Throwable> callback) {
+        if (priority) {
+            submitLoaderTask(true, function, callback);
+        } else {
+            runInLoaderThread(function, callback);
+        }
+    }
+
+    private <T> void submitLoaderTask(boolean priority, Function<AsyncAssetManager, T> function,
+            BiConsumer<T, Throwable> callback) {
+        submitLoad(priority, () -> {
             try {
                 T res = function.apply(this);
                 callbackRunner.run(() -> {
@@ -139,10 +156,41 @@ public class AsyncAssetManager implements AssetManager, Closeable {
         });
     }
 
+    private void submitLoad(boolean priority, Runnable task) {
+        if (priority) {
+            synchronized (priorityLoads) {
+                priorityLoads.addLast(task);
+                try {
+                    assetLoaderThread.execute(this::runPriorityLoad);
+                } catch (RuntimeException | Error failure) {
+                    priorityLoads.removeLast();
+                    throw failure;
+                }
+            }
+        } else {
+            assetLoaderThread.execute(() -> {
+                // Allow one urgent load before each ordinary one, without starving the queue.
+                try {
+                    runPriorityLoad();
+                } finally {
+                    task.run();
+                }
+            });
+        }
+    }
+
+    private void runPriorityLoad() {
+        Runnable task;
+        synchronized (priorityLoads) {
+            task = priorityLoads.pollFirst();
+        }
+        if (task != null) task.run();
+    }
+
     ///
 
     protected <T, E> void async(E key, Function<E, T> function, BiConsumer<T, Throwable> callback) {
-        assetLoaderThread.execute(() -> {
+        submitLoad(false, () -> {
             try {
                 T result = function.apply(key);
                 callbackRunner.run(() -> {
