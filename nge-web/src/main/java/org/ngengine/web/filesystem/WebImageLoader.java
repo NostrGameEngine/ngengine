@@ -33,8 +33,6 @@
 package org.ngengine.web.filesystem;
 
 
-import java.io.BufferedInputStream;
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
@@ -75,12 +73,9 @@ public class WebImageLoader implements AssetLoader {
     @Override
     public Object load(AssetInfo assetInfo) throws IOException {
         try{
-            InputStream is = new BufferedInputStream(assetInfo.openStream());
-            ByteArrayOutputStream baos = new ByteArrayOutputStream();
-            byte[] buffer = new byte[1024*1024*16];
-            int len;
-            while ((len = is.read(buffer)) > -1 ) {
-                baos.write(buffer, 0, len);
+            byte[] encodedImage;
+            try (InputStream input = assetInfo.openStream()) {
+                encodedImage = input.readAllBytes();
             }
 
             int width = -1;
@@ -111,7 +106,7 @@ public class WebImageLoader implements AssetLoader {
                 format = Format.RGB16F;
                 colorSpace = ColorSpace.Linear;
                 WebHdrDecodedImage decoded = WebBinds.decodeHdrImagePromise(
-                        baos.toByteArray(), assetInfo.getKey().getName()).await();
+                        encodedImage, assetInfo.getKey().getName()).await();
                 w = decoded.getWidth();
                 h = decoded.getHeight();
                 Float32Array data = decoded.getData();
@@ -124,7 +119,6 @@ public class WebImageLoader implements AssetLoader {
             } else {
                 format = Format.RGBA8;
                 colorSpace = ColorSpace.sRGB;
-                byte[] encodedImage = baos.toByteArray();
                 WebDecodedImage decoded = WebBinds.decodeImagePromise(
                         encodedImage, assetInfo.getKey().getName(), width, height).await();
                 w = decoded.getWidth();

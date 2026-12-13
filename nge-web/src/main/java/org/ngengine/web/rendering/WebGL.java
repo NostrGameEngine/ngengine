@@ -51,6 +51,8 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.logging.Logger;
 
+import org.teavm.interop.PlatformMarker;
+import org.teavm.jso.JSBody;
 import org.teavm.jso.JSObject;
 import org.teavm.jso.core.JSArrayReader;
 import org.teavm.jso.core.JSString;
@@ -74,6 +76,10 @@ public class WebGL implements GL, GL2, GLES_30, GLExt, GLFbo {
     WebGLWrapper gl;
     IntBuffer tmpBuff = BufferUtils.createIntBuffer(1);
     IntBuffer tmpBuff16 = BufferUtils.createIntBuffer(16);
+    private FloatBuffer floatUniformScratch;
+    private Float32Array floatUniformView;
+    private FloatBuffer gcFloatUploadScratch;
+    private Float32Array floatUploadView;
 
     AtomicInteger pCount = new AtomicInteger(0);
     Map<Integer,JSObject> pMap = new HashMap<>();
@@ -120,6 +126,7 @@ public class WebGL implements GL, GL2, GLES_30, GLExt, GLFbo {
         enableExtension("WEBGL_compressed_texture_rgtc","GL_EXT_texture_compression_rgtc");
         enableExtension("EXT_color_buffer_half_float","GL_EXT_color_buffer_half_float");
         enableExtension("EXT_color_buffer_float","GL_EXT_color_buffer_float");
+        enableExtension("KHR_parallel_shader_compile","GL_KHR_parallel_shader_compile");
         enableExtension("OES_texture_float_linear","GL_OES_texture_float_linear");
         enableExtension("OES_texture_half_float_linear","GL_OES_texture_half_float_linear");
         enableExtension("EXT_texture_filter_anisotropic","GL_EXT_texture_filter_anisotropic");
@@ -197,9 +204,26 @@ public class WebGL implements GL, GL2, GLES_30, GLExt, GLFbo {
 
     private Float32Array _a(FloatBuffer buffer) {
         if (buffer == null) return null;
-        Float32Array result = Float32Array.create(buffer.remaining());
+        int length = buffer.remaining();
+        if (isWasmGc() && length <= 32_768) {
+            if (gcFloatUploadScratch == null || gcFloatUploadScratch.capacity() < length) {
+                int capacity = Math.max(256, Math.max(length, gcFloatUploadScratch == null
+                        ? 0 : gcFloatUploadScratch.capacity() * 2));
+                gcFloatUploadScratch = BufferUtils.createFloatBuffer(capacity);
+                floatUploadView = null;
+            }
+            // Bulk copy into aligned linear memory without per-element Java-to-JS calls.
+            gcFloatUploadScratch.clear();
+            gcFloatUploadScratch.put(buffer.slice());
+            if (floatUploadView == null || floatUploadView.getLength() != gcFloatUploadScratch.capacity()) {
+                gcFloatUploadScratch.clear();
+                floatUploadView = Float32Array.fromJavaBuffer(gcFloatUploadScratch);
+            }
+            return uploadSlice(floatUploadView, length);
+        }
+        Float32Array result = Float32Array.create(length);
         for (int i = buffer.position(); i < buffer.limit(); ++i) {
-            result.set(i, buffer.get(i));
+            result.set(i - buffer.position(), buffer.get(i));
         }
 
         return result;
@@ -209,7 +233,7 @@ public class WebGL implements GL, GL2, GLES_30, GLExt, GLFbo {
         if (buffer == null) return null;
         Int16Array result = Int16Array.create(buffer.remaining());
         for (int i = buffer.position(); i < buffer.limit(); ++i) {
-            result.set(i, buffer.get(i));
+            result.set(i - buffer.position(), buffer.get(i));
         }
 
         return result;
@@ -219,7 +243,7 @@ public class WebGL implements GL, GL2, GLES_30, GLExt, GLFbo {
         if (buffer == null) return null;
         Int32Array result = Int32Array.create(buffer.remaining());
         for (int i = buffer.position(); i < buffer.limit(); ++i) {
-            result.set(i, buffer.get(i));
+            result.set(i - buffer.position(), buffer.get(i));
         }
 
         return result;
@@ -229,9 +253,13 @@ public class WebGL implements GL, GL2, GLES_30, GLExt, GLFbo {
 
     private Int8Array _a(ByteBuffer buffer) {
         if (buffer == null) return null;
+        if (buffer.isDirect()) {
+            return Int8Array.fromJavaBuffer(buffer.position() == 0 && buffer.limit() == buffer.capacity()
+                    ? buffer : buffer.slice());
+        }
         Int8Array result = Int8Array.create(buffer.remaining());
         for (int i = buffer.position(); i < buffer.limit(); ++i) {
-            result.set(i, buffer.get(i));
+            result.set(i - buffer.position(), buffer.get(i));
         }
 
         return result;
@@ -279,6 +307,11 @@ public class WebGL implements GL, GL2, GLES_30, GLExt, GLFbo {
         ByteOrder bufferEndianess = buffer.order();
 
         if (bpc == 8) {
+            // WebGL consumes the bytes during this call. Avoid copying direct
+            // textures through the Wasm/JS boundary one byte at a time.
+            if (buffer.isDirect()) {
+                return Uint8Array.fromJavaBuffer(start == 0 && end == buffer.capacity() ? buffer : buffer.slice());
+            }
             Uint8Array bbf = Uint8Array.create(length);
             int j=0;
             for (int i = start; i < end; i++) {
@@ -698,7 +731,8 @@ public class WebGL implements GL, GL2, GLES_30, GLExt, GLFbo {
     public void glGetProgram(int program, int pname, IntBuffer params) {
         checkLimit(params);
         WebGLProgram p = _pG(program);
-        int v = gl.getProgramParameteri(p, pname);
+        int v = (pname == GL_LINK_STATUS || pname == GLExt.GL_COMPLETION_STATUS_KHR) ?
+                (gl.getProgramParameterb(p, pname) ? 1 : 0) : gl.getProgramParameteri(p, pname);
         params.put(0, v);
     }
 
@@ -865,7 +899,8 @@ public class WebGL implements GL, GL2, GLES_30, GLExt, GLFbo {
     @Override
     public void glUniform1(int location, FloatBuffer value) {
         WebGLUniformLocation loc = _pG(location);
-        gl.uniform1fv(loc, _a(value));
+        if (value == null || !value.hasRemaining()) gl.uniform1fv(loc, _a(value));
+        else gl.uniform1fv(loc, floatUniformData(value), 0, value.remaining());
 
     }
 
@@ -895,7 +930,8 @@ public class WebGL implements GL, GL2, GLES_30, GLExt, GLFbo {
 
     @Override
     public void glUniform2(int location, FloatBuffer value) {
-        gl.uniform2fv(_pG(location), _a(value));
+        if (value == null || !value.hasRemaining()) gl.uniform2fv(_pG(location), _a(value));
+        else gl.uniform2fv(_pG(location), floatUniformData(value), 0, value.remaining());
     }
 
     @Override
@@ -910,7 +946,8 @@ public class WebGL implements GL, GL2, GLES_30, GLExt, GLFbo {
 
     @Override
     public void glUniform3(int location, FloatBuffer value) {
-        gl.uniform3fv(_pG(location), _a(value));
+        if (value == null || !value.hasRemaining()) gl.uniform3fv(_pG(location), _a(value));
+        else gl.uniform3fv(_pG(location), floatUniformData(value), 0, value.remaining());
     }
 
     @Override
@@ -920,7 +957,8 @@ public class WebGL implements GL, GL2, GLES_30, GLExt, GLFbo {
 
     @Override
     public void glUniform4(int location, FloatBuffer value) {
-        gl.uniform4fv(_pG(location), _a(value));
+        if (value == null || !value.hasRemaining()) gl.uniform4fv(_pG(location), _a(value));
+        else gl.uniform4fv(_pG(location), floatUniformData(value), 0, value.remaining());
     }
 
     @Override
@@ -933,14 +971,49 @@ public class WebGL implements GL, GL2, GLES_30, GLExt, GLFbo {
         gl.uniform4f(_pG(location), v0, v1, v2, v3);
     }
 
+    // WebGL consumes uniforms before returning. Reuse an aligned native range
+    // instead of creating a JS array and crossing the boundary for every float.
+    private Float32Array floatUniformData(FloatBuffer value) {
+        int length = value.remaining();
+        if (floatUniformScratch == null || floatUniformScratch.capacity() < length) {
+            floatUniformScratch = BufferUtils.createFloatBuffer(Math.max(16, length));
+            floatUniformView = null;
+        }
+        int pos = value.position();
+        floatUniformScratch.clear();
+        try {
+            // Some TeaVM JS typed-buffer implementations copy from the destination
+            // index. Give the bulk copy a zero-based source even for a subrange.
+            floatUniformScratch.put(pos == 0 ? value : value.slice());
+        } finally {
+            value.position(pos);
+        }
+        // Growing Wasm linear memory can detach the old JS view.
+        if (floatUniformView == null || floatUniformView.getLength() != floatUniformScratch.capacity()) {
+            floatUniformScratch.clear();
+            floatUniformView = Float32Array.fromJavaBuffer(floatUniformScratch);
+        }
+        return floatUniformView;
+    }
+
+    @PlatformMarker("webassembly-gc")
+    private static boolean isWasmGc() {
+        return false;
+    }
+
+    @JSBody(params = { "view", "length" }, script = "return view.subarray(0, length);")
+    private static native Float32Array uploadSlice(Float32Array view, int length);
+
     @Override
     public void glUniformMatrix3(int location, boolean transpose, FloatBuffer value) {
-        gl.uniformMatrix3fv(_pG(location), transpose, _a(value));
+        if (value == null || !value.hasRemaining()) gl.uniformMatrix3fv(_pG(location), transpose, _a(value));
+        else gl.uniformMatrix3fv(_pG(location), transpose, floatUniformData(value), 0, value.remaining());
     }
 
     @Override
     public void glUniformMatrix4(int location, boolean transpose, FloatBuffer value) {
-        gl.uniformMatrix4fv(_pG(location), transpose, _a(value));
+        if (value == null || !value.hasRemaining()) gl.uniformMatrix4fv(_pG(location), transpose, _a(value));
+        else gl.uniformMatrix4fv(_pG(location), transpose, floatUniformData(value), 0, value.remaining());
     }
 
     @Override
@@ -1110,12 +1183,15 @@ public class WebGL implements GL, GL2, GLES_30, GLExt, GLFbo {
 
     @Override
     public int glClientWaitSync(Object sync, int flags, long timeout) {
-        return gl.waitSync(sync, flags, (int)timeout);
+        // Firefox can leave an offscreen preload fence unsubmitted despite the zero-time wait's
+        // flush bit. Flush once on the requested first poll; flush() does not wait for the GPU.
+        if ((flags & GLExt.GL_SYNC_FLUSH_COMMANDS_BIT) != 0) gl.flush();
+        return gl.clientWaitSync((JSObject) sync, flags, (int)timeout);
     }
 
     @Override
     public void glDeleteSync(Object sync) {
-        gl.deleteSync(sync);
+        gl.deleteSync((JSObject) sync);
     }
 
     @Override

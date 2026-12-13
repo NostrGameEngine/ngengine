@@ -694,6 +694,7 @@ public interface WebGLWrapper extends JSObject {
         void uniform1f(WebGLUniformLocation location, float x);
 
         void uniform1fv(WebGLUniformLocation location, Float32Array v);
+        void uniform1fv(WebGLUniformLocation location, Float32Array v, int offset, int length);
 
         void uniform1fv(WebGLUniformLocation location, JSArrayReader<JSNumber> v);
 
@@ -710,6 +711,7 @@ public interface WebGLWrapper extends JSObject {
         void uniform2f(WebGLUniformLocation location, float x, float y);
 
         void uniform2fv(WebGLUniformLocation location, Float32Array v);
+        void uniform2fv(WebGLUniformLocation location, Float32Array v, int offset, int length);
 
         void uniform2fv(WebGLUniformLocation location, JSArrayReader<JSNumber> v);
 
@@ -726,6 +728,7 @@ public interface WebGLWrapper extends JSObject {
         void uniform3f(WebGLUniformLocation location, float x, float y, float z);
 
         void uniform3fv(WebGLUniformLocation location, Float32Array v);
+        void uniform3fv(WebGLUniformLocation location, Float32Array v, int offset, int length);
 
         void uniform3fv(WebGLUniformLocation location, JSArrayReader<JSNumber> v);
 
@@ -742,6 +745,7 @@ public interface WebGLWrapper extends JSObject {
         void uniform4f(WebGLUniformLocation location, float x, float y, float z, float w);
 
         void uniform4fv(WebGLUniformLocation location, Float32Array v);
+        void uniform4fv(WebGLUniformLocation location, Float32Array v, int offset, int length);
 
         void uniform4fv(WebGLUniformLocation location, JSArrayReader<JSNumber> v);
 
@@ -763,6 +767,7 @@ public interface WebGLWrapper extends JSObject {
         void uniformMatrix2fv(WebGLUniformLocation location, boolean transpose, @JSByRef float[] value);
 
         void uniformMatrix3fv(WebGLUniformLocation location, boolean transpose, Float32Array value);
+        void uniformMatrix3fv(WebGLUniformLocation location, boolean transpose, Float32Array value, int offset, int length);
 
         void uniformMatrix3fv(WebGLUniformLocation location, boolean transpose,
                         JSArrayReader<JSNumber> value);
@@ -770,6 +775,7 @@ public interface WebGLWrapper extends JSObject {
         void uniformMatrix3fv(WebGLUniformLocation location, boolean transpose, @JSByRef float[] value);
 
         void uniformMatrix4fv(WebGLUniformLocation location, boolean transpose, Float32Array value);
+        void uniformMatrix4fv(WebGLUniformLocation location, boolean transpose, Float32Array value, int offset, int length);
 
         void uniformMatrix4fv(WebGLUniformLocation location, boolean transpose,
                         JSArrayReader<JSNumber> value);
@@ -859,11 +865,11 @@ public interface WebGLWrapper extends JSObject {
 
         WebGLVertexArrayObject createVertexArray();
 
-        int waitSync(Object sync, int flags, int timeout);
+        int clientWaitSync(JSObject sync, int flags, int timeout);
 
-        void deleteSync(Object sync);
+        void deleteSync(JSObject sync);
 
-        Object fenceSync(int condition, int flags);
+        JSObject fenceSync(int condition, int flags);
 
         void renderbufferStorageMultisample(int target, int samples2, int internalformat, int width,
                 int height);
