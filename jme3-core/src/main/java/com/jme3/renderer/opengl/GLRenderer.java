@@ -103,6 +103,7 @@ public final class GLRenderer implements Renderer {
     private final NativeObjectManager objManager = new NativeObjectManager();
     private final EnumSet<Caps> caps = EnumSet.noneOf(Caps.class);
     private final EnumMap<Limits, Integer> limits = new EnumMap<>(Limits.class);
+    private GpuInfo gpuInfo = GpuInfo.NONE;
 
     private FrameBuffer mainFbOverride = null;
     private int defaultFBO = 0;
@@ -268,6 +269,11 @@ public final class GLRenderer implements Renderer {
     @Override
     public EnumMap<Limits, Integer> getLimits() {
         return limits;
+    }
+
+    @Override
+    public GpuInfo getGpuInfo() {
+        return gpuInfo;
     }
 
     private HashSet<String> loadExtensions() {
@@ -852,7 +858,11 @@ public final class GLRenderer implements Renderer {
             caps.add(Caps.GLDebug);
         }
 
-        // Print context information
+        String profile = caps.contains(Caps.WebGL) ? "WebGL"
+                : gl2 == null || gl instanceof GLES_30 ? "OpenGL ES"
+                : caps.contains(Caps.CoreProfile) ? "Core" : "Compatibility";
+        gpuInfo = new GpuInfo(gl.glGetString(GL.GL_VENDOR), gl.glGetString(GL.GL_RENDERER),
+                gl.glGetString(GL.GL_VERSION), gl.glGetString(GL.GL_SHADING_LANGUAGE_VERSION), profile);
         logger.log(Level.INFO, "OpenGL Renderer Information\n" +
                         " * Vendor: {0}\n" +
                         " * Renderer: {1}\n" +
@@ -860,11 +870,8 @@ public final class GLRenderer implements Renderer {
                         " * GLSL Version: {3}\n" +
                         " * Profile: {4}",
                 new Object[]{
-                        gl.glGetString(GL.GL_VENDOR),
-                        gl.glGetString(GL.GL_RENDERER),
-                        gl.glGetString(GL.GL_VERSION),
-                        gl.glGetString(GL.GL_SHADING_LANGUAGE_VERSION),
-                        caps.contains(Caps.CoreProfile) ? "Core" : "Compatibility"
+                        gpuInfo.getVendor(), gpuInfo.getRenderer(), gpuInfo.getVersion(),
+                        gpuInfo.getGlslVersion(), gpuInfo.getProfile()
                 });
 
         // Print capabilities (if fine logging is enabled)
@@ -1078,6 +1085,7 @@ public final class GLRenderer implements Renderer {
 
     @Override
     public void cleanup() {
+        gpuInfo = GpuInfo.NONE;
         logger.log(Level.FINE, "Deleting objects and invalidating state");
         texUtil.cleanup();
         objManager.deleteAllObjects(this);

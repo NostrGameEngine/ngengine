@@ -80,6 +80,15 @@ public interface Renderer {
     public EnumMap<Limits, Integer> getLimits();
 
     /**
+     * Returns the graphics context description captured at initialization.
+     *
+     * @return the current GPU information, or {@link GpuInfo#NONE} when unavailable
+     */
+    default GpuInfo getGpuInfo() {
+        return GpuInfo.NONE;
+    }
+
+    /**
      * Copies the render statistics.
      *
      * <p>The statistics allow tracking of how data
