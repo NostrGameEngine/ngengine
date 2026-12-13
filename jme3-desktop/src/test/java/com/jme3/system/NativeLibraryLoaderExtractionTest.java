@@ -97,6 +97,8 @@ class NativeLibraryLoaderExtractionTest {
         System.setProperty("java.io.tmpdir", tmp.toString());
         System.setProperty("user.home", home.toString());
         System.setProperty(NativeLibraryLoader.CACHE_FOLDER_PROPERTY, cache.toString());
+        // Reapply defaults after clearing properties, even if another test initialized the loader.
+        NativeLibraryLoader.setCustomExtractionFolder(null);
     }
 
     @AfterEach
