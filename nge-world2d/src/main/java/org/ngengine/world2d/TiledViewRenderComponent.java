@@ -86,6 +86,7 @@ public class TiledViewRenderComponent extends AbstractComponent implements PovRe
     private final Vector3f previousTargetCameraLoc = new Vector3f();
     private boolean cameraTargetReady;
     private float cameraZoom = 1f;
+    private boolean cameraZoomOverridden;
     private boolean targetHistoryReady;
     private boolean cameraHoldActive;
     private int stableTargetFrames;
@@ -136,13 +137,20 @@ public class TiledViewRenderComponent extends AbstractComponent implements PovRe
         return this;
     }
 
+    /** Overrides the configured zoom for this POV only. */
+    public TiledViewRenderComponent setCameraZoom(float zoom) {
+        cameraZoom = validZoom(zoom);
+        cameraZoomOverridden = true;
+        return this;
+    }
+
     /**
      * Registers this POV with the current tiled world when the component is enabled.
      */
     @Override
     public void onEnable(ComponentManager mng, boolean firstTime) {
         var settings = mng.getSettings();
-        if (settings != null) {
+        if (!cameraZoomOverridden && settings != null) {
             cameraZoom = validZoom(settings.getNumber("CameraZoom", 1f).floatValue());
         }
         ensureRegistered();
@@ -168,6 +176,8 @@ public class TiledViewRenderComponent extends AbstractComponent implements PovRe
     public Component newInstance() {
         TiledViewRenderComponent copy = new TiledViewRenderComponent(viewPort, guiViewPort, smoothing);
         copy.pixelSnap = pixelSnap;
+        copy.cameraZoom = cameraZoom;
+        copy.cameraZoomOverridden = cameraZoomOverridden;
         return copy;
     }
 
