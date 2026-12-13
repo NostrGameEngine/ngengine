@@ -24,7 +24,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
       - name: Setup the java environment
-        uses: actions/setup-java@v6.0.1
+        uses: actions/setup-java@v6.2.0
         with:
           distribution: 'temurin'
           java-version: |
@@ -32,7 +32,7 @@ jobs:
             21
             25
       - name: Validate the Gradle wrapper
-        uses: gradle/actions/wrapper-validation@v6.3.0
+        uses: gradle/actions/wrapper-validation@v6.4.1
       - name: Run Checkstyle
         run: |
           if [ "$NGE_CHECK_RELEASE_PINS" = true ]; then export ORG_GRADLE_PROJECT_useSnapshotDependencies=false; fi
@@ -55,7 +55,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
       - name: Setup the java environment
-        uses: actions/setup-java@v6.0.1
+        uses: actions/setup-java@v6.2.0
         with:
           distribution: 'temurin'
           java-version: |
@@ -63,7 +63,7 @@ jobs:
             21
             25
       - name: Validate the Gradle wrapper
-        uses: gradle/actions/wrapper-validation@v6.3.0
+        uses: gradle/actions/wrapper-validation@v6.4.1
       - name: Run SpotBugs
         run: |
           if [ "$NGE_CHECK_RELEASE_PINS" = true ]; then export ORG_GRADLE_PROJECT_useSnapshotDependencies=false; fi
@@ -98,7 +98,7 @@ jobs:
           apt-get update -qq
           DEBIAN_FRONTEND=noninteractive apt-get install -y -qq gnupg
       - name: Setup the java environment
-        uses: actions/setup-java@v6.0.1
+        uses: actions/setup-java@v6.2.0
         with:
           distribution: 'temurin'
           java-version: '25'
@@ -174,7 +174,7 @@ jobs:
           echo "MESA_LOADER_DRIVER_OVERRIDE=$MESA_LOADER_DRIVER_OVERRIDE"
           echo "GALLIUM_DRIVER=$GALLIUM_DRIVER"
       - name: Validate the Gradle wrapper
-        uses: gradle/actions/wrapper-validation@v6.3.0
+        uses: gradle/actions/wrapper-validation@v6.4.1
       - name: Test with Gradle Wrapper
         run: |
           if [ "$NGE_CHECK_RELEASE_PINS" = true ]; then export ORG_GRADLE_PROJECT_useSnapshotDependencies=false; fi
@@ -289,7 +289,7 @@ jobs:
           fetch-depth: 1
 
       - name: Setup the java environment
-        uses: actions/setup-java@v6.0.1
+        uses: actions/setup-java@v6.2.0
         with:
           distribution: 'temurin'
           java-version: |
@@ -298,7 +298,7 @@ jobs:
             ${{ matrix.jdk }}
 
       - name: Validate the Gradle wrapper
-        uses: gradle/actions/wrapper-validation@v6.3.0
+        uses: gradle/actions/wrapper-validation@v6.4.1
       - name: Build Engine
         shell: bash
         env:
@@ -397,11 +397,11 @@ jobs:
 
       - name: Upload pages artifact
         if: matrix.deploy == true && steps.publication.outputs.allowed == 'true'
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@v4.0.0
         with:
           path: 'dist/javadoc'
 
       - name: Deploy to GitHub Pages
         if: matrix.deploy == true && steps.publication.outputs.allowed == 'true' && github.event_name == 'release'
         id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v4.0.5
