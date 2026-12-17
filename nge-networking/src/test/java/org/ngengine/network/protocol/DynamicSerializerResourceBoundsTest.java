@@ -203,6 +203,9 @@ final class DynamicSerializerResourceBoundsTest {
                 StateMessage state = new StateMessage(group, 1); state.setReliable(true);
                 assertNotNull(receiver.toMessage(sender.toByteBuffer(state, null)));
             }
+            // A full outgoing map must not prevent receiving the other peer's first state.
+            StateMessage incoming = new StateMessage(25_000, 9); incoming.setReliable(true);
+            assertEquals(9, ((StateMessage) sender.toMessage(receiver.toByteBuffer(incoming, null))).value);
             StateMessage overflow = new StateMessage(100_000, 1); overflow.setReliable(true);
             assertThrows(RuntimeException.class, () -> sender.toByteBuffer(overflow, null));
             StateMessage update = new StateMessage(0, 2); update.setReliable(true);

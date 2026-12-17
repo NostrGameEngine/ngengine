@@ -32,6 +32,7 @@
 
 package org.ngengine.network;
 
+import java.math.BigInteger;
 import java.nio.ByteBuffer;
 import java.util.ArrayDeque;
 import java.util.HashMap;
@@ -41,6 +42,8 @@ import java.util.Objects;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.function.LongSupplier;
+import org.ngengine.network.components.SnapshotMessage;
+import org.ngengine.network.protocol.DynamicSerializerProtocol;
 import org.ngengine.platform.AsyncExecutor;
 import org.ngengine.platform.AsyncTask;
 
@@ -48,6 +51,8 @@ import org.ngengine.platform.AsyncTask;
 final class ReliableChannelGate {
     static final int MAX_CHANNELS = 64;
     static final int MAX_PENDING_COUNT = 256;
+    // A single map tick may cover every DIFF group. Reserve independent space for reliable actions.
+    static final int MAX_PENDING_SNAPSHOTS = DynamicSerializerProtocol.MAX_DIFF_GROUPS_PER_PEER;
     static final long MAX_PENDING_BYTES = 4L * 1024L * 1024L;
     static final long TIMEOUT_SECONDS = 30L;
 
@@ -55,6 +60,7 @@ final class ReliableChannelGate {
     enum FailureOperation { NONE, OPEN_SYNC, OPEN_ASYNC, SEND_SYNC, SEND_ASYNC, ACK_REPLY_SYNC, ACK_REPLY_ASYNC,
         WATCHDOG_SYNC, WATCHDOG_ASYNC }
     interface Transport {
+        default ByteBuffer encode(SnapshotMessage snapshot) { throw new UnsupportedOperationException(); }
         AsyncTask<Void> open(int channel, ByteBuffer control);
         AsyncTask<Void> send(int channel, ByteBuffer frame);
     }
@@ -208,9 +214,22 @@ final class ReliableChannelGate {
         return List.of(safe.toString());
     }
 
+    private static final class Pending {
+        final ByteBuffer frame;
+        final long group;
+        SnapshotMessage snapshot;
+
+        Pending(ByteBuffer frame, long group, SnapshotMessage snapshot) {
+            this.frame = frame;
+            this.group = group;
+            this.snapshot = snapshot;
+        }
+    }
+
     private static final class Channel {
         final int number;
-        final ArrayDeque<ByteBuffer> pending = new ArrayDeque<>();
+        final ArrayDeque<Pending> pending = new ArrayDeque<>();
+        final Map<Long, Pending> replaceable = new HashMap<>();
         boolean acknowledged;
         boolean pumping;
         boolean sending;
@@ -231,11 +250,14 @@ final class ReliableChannelGate {
     private final Transport transport;
     private final Consumer<Failure> onFailure;
     private final Map<Integer, Channel> channels = new HashMap<>();
+    private final ArrayDeque<Channel> ready = new ArrayDeque<>();
+    private boolean draining;
     private boolean closed;
     private boolean firstFailureCaptured;
     private Failure pendingFailure;
     private FailureDiagnostic firstFailure;
     private int pendingCount;
+    private int pendingSnapshots;
     private long pendingBytes;
     private int controlFailures;
     private int timeouts;
@@ -250,30 +272,66 @@ final class ReliableChannelGate {
     }
 
     void submit(int number, ByteBuffer frame, ByteBuffer control) {
+        submit(number, frame, control, null, 0L, null);
+    }
+
+    void submitAction(int number, ByteBuffer frame, ByteBuffer control, BigInteger entity) {
+        submit(number, frame, control, null, 0L, entity);
+    }
+
+    void submitSnapshot(int number, SnapshotMessage snapshot, ByteBuffer control) {
+        submit(number, null, control, snapshot, snapshot.getDiffGroup(), null);
+    }
+
+    private void submit(int number, ByteBuffer frame, ByteBuffer control, SnapshotMessage snapshot, long group,
+            BigInteger actionEntity) {
         try {
             synchronized (this) {
                 if (isClosed()) return;
-                int bytes = frame.remaining();
                 Channel channel = channels.get(number);
-                if (pendingCount >= MAX_PENDING_COUNT || bytes > MAX_PENDING_BYTES - pendingBytes
+                if (snapshot != null && channel != null) {
+                    Pending previous = channel.replaceable.get(group);
+                    if (previous != null) {
+                        previous.snapshot = snapshot; // Keep the group's FIFO slot, even under continuous updates.
+                        return;
+                    }
+                }
+                int bytes = frame == null ? 0 : frame.remaining();
+                boolean full = snapshot != null ? pendingSnapshots >= MAX_PENDING_SNAPSHOTS
+                        : pendingCount - pendingSnapshots >= MAX_PENDING_COUNT;
+                if (full || bytes > MAX_PENDING_BYTES - pendingBytes
                         || (channel == null && channels.size() >= MAX_CHANNELS)) {
                     fail(Failure.CAPACITY, number);
                     return;
                 }
-                ByteBuffer owned = ByteBuffer.allocate(bytes);
-                owned.put(frame.duplicate()).flip();
                 boolean first = channel == null;
                 if (first) {
                     channel = new Channel(number);
-                    channels.put(number, channel); // Publish before transport callbacks, including synchronous failures/ACKs.
+                    channels.put(number, channel);
                 }
-                channel.pending.add(owned);
+                if (snapshot != null) {
+                    Pending entry = new Pending(null, group, snapshot);
+                    channel.replaceable.put(group, entry);
+                    channel.pending.add(entry);
+                    pendingSnapshots++;
+                } else {
+                    // Keep the target's pre-event state ahead of its action (especially spawn/despawn).
+                    // Fencing every entity for each local event would queue another copy of the whole map.
+                    if (actionEntity == null) {
+                        channel.replaceable.clear();
+                    } else {
+                        channel.replaceable.values().removeIf(entry -> actionEntity.equals(entry.snapshot.getNetworkId()));
+                    }
+                    ByteBuffer owned = ByteBuffer.allocate(bytes);
+                    owned.put(frame.duplicate()).flip();
+                    channel.pending.add(new Pending(owned, 0L, null));
+                }
                 pendingCount++;
                 pendingBytes += bytes;
                 if (first) start(channel, control);
-                else pump(channel);
-
+                schedule(channel);
             }
+            drain();
         } finally {
             reportFailure();
         }
@@ -314,56 +372,107 @@ final class ReliableChannelGate {
                 channel.acknowledged = true;
                 acknowledgements = increment(acknowledgements);
                 disarm(channel);
-                pump(channel);
-
+                schedule(channel);
             }
+            drain();
         } finally {
             reportFailure();
         }
     }
 
-    private void pump(Channel channel) {
-        if (isClosed() || !channel.acknowledged || channel.pumping) return;
+    private void schedule(Channel channel) {
+        if (closed || !channel.acknowledged || channel.pumping || channel.sending || channel.pending.isEmpty()) return;
         channel.pumping = true;
-        try {
-            while (!isClosed() && !channel.sending && !channel.pending.isEmpty()) {
-                ByteBuffer frame = channel.pending.remove();
-                channel.sending = true;
-                channel.inFlightBytes = frame.remaining();
-                long operation = ++channel.operation;
-                arm(channel, Failure.SEND_TIMEOUT);
-                if (closed) return;
-                try {
-                    nativeSends = increment(nativeSends);
-                    AsyncTask<Void> task = Objects.requireNonNull(transport.send(channel.number, frame));
-                    if (closed) { cancel(task); return; }
-                    channel.sendingTask = task;
-                    task.then(value -> { complete(channel, operation); return null; })
-                            .catchException(error -> failureCallback(Failure.SEND_FAILED, channel.number,
-                                    FailureOperation.SEND_ASYNC, error));
-                } catch (Throwable error) {
+        ready.add(channel);
+    }
+
+    // Synchronous ACKs and completions only schedule work. The outer caller drains without recursion.
+    private void drain() {
+        if (Thread.holdsLock(this)) return;
+        synchronized (this) {
+            if (draining || ready.isEmpty()) return;
+            draining = true;
+        }
+        while (true) {
+            Channel channel;
+            Pending entry;
+            synchronized (this) {
+                if (closed || ready.isEmpty()) {
+                    draining = false;
+                    return;
+                }
+                channel = ready.remove();
+                entry = channel.pending.remove();
+                if (entry.snapshot != null) channel.replaceable.remove(entry.group, entry);
+            }
+
+            // Encoding advances the DIFF baseline. Commit only the selected value, outside this
+            // monitor: a protocol failure can retire this peer while holding the serializer lock.
+            ByteBuffer frame;
+            try {
+                frame = entry.snapshot == null ? entry.frame : Objects.requireNonNull(transport.encode(entry.snapshot));
+            } catch (Throwable error) {
+                synchronized (this) {
                     fail(Failure.SEND_FAILED, channel.number, FailureOperation.SEND_SYNC, error);
                 }
+                continue;
             }
-        } finally {
-            channel.pumping = false;
+
+            synchronized (this) {
+                if (closed) continue;
+                channel.pumping = false;
+                if (entry.snapshot != null) {
+                    if (!frame.hasRemaining()) { // Unchanged since the last frame actually sent.
+                        pendingCount--;
+                        pendingSnapshots--;
+                        schedule(channel);
+                        continue;
+                    }
+                    if (frame.remaining() > MAX_PENDING_BYTES - pendingBytes) {
+                        fail(Failure.CAPACITY, channel.number);
+                        continue;
+                    }
+                    pendingBytes += frame.remaining();
+                }
+                send(channel, frame, entry.snapshot != null);
+            }
         }
     }
 
-    private void complete(Channel channel, long operation) {
+    private void send(Channel channel, ByteBuffer frame, boolean snapshot) {
+        channel.sending = true;
+        channel.inFlightBytes = frame.remaining();
+        long operation = ++channel.operation;
+        arm(channel, Failure.SEND_TIMEOUT);
+        if (closed) return;
+        try {
+            nativeSends = increment(nativeSends);
+            AsyncTask<Void> task = Objects.requireNonNull(transport.send(channel.number, frame));
+            if (closed) { cancel(task); return; }
+            channel.sendingTask = task;
+            task.then(value -> { complete(channel, operation, snapshot); return null; })
+                    .catchException(error -> failureCallback(Failure.SEND_FAILED, channel.number,
+                            FailureOperation.SEND_ASYNC, error));
+        } catch (Throwable error) {
+            fail(Failure.SEND_FAILED, channel.number, FailureOperation.SEND_SYNC, error);
+        }
+    }
+
+    private void complete(Channel channel, long operation, boolean snapshot) {
         try {
             synchronized (this) {
                 if (isClosed() || !channel.sending || channel.operation != operation) return;
                 if (clock.getAsLong() - channel.deadline >= 0L) { fail(Failure.SEND_TIMEOUT, channel.number); return; }
                 pendingCount--;
+                if (snapshot) pendingSnapshots--;
                 pendingBytes -= channel.inFlightBytes;
                 channel.inFlightBytes = 0;
                 channel.sending = false;
                 channel.sendingTask = null;
                 disarm(channel);
-                pump(channel);
-
+                schedule(channel);
             }
+            drain();
         } finally {
             reportFailure();
         }
@@ -453,6 +562,7 @@ final class ReliableChannelGate {
     synchronized void close() {
         if (closed) return;
         closed = true;
+        ready.clear();
         for (Channel channel : channels.values()) {
             disarm(channel);
             channel.timerToken++;
@@ -464,10 +574,12 @@ final class ReliableChannelGate {
             channel.opening = null;
             channel.sendingTask = null;
             channel.pending.clear();
+            channel.replaceable.clear();
             channel.sending = false;
             channel.inFlightBytes = 0;
         }
         pendingCount = 0;
+        pendingSnapshots = 0;
         pendingBytes = 0;
     }
 
