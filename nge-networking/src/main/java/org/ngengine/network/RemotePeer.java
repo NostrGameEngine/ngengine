@@ -47,6 +47,8 @@ import java.util.function.LongSupplier;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
+import org.ngengine.network.components.ActionMessage;
+import org.ngengine.network.components.SnapshotMessage;
 import org.ngengine.network.protocol.DynamicSerializerProtocol;
 import org.ngengine.network.protocol.messages.ClassRegistrationAckMessage;
 import org.ngengine.nostr4j.rtc.NostrRTCChannel;
@@ -172,6 +174,9 @@ public class RemotePeer implements HostedConnection {
         boolean side = localPeer.getPubkey().asHex().compareTo(remotePeer.getPubkey().asHex()) < 0;
         this.protocol = new DynamicSerializerProtocol(true, this::onClassRegistered, side ? 1L : -1L);
         this.reliableChannels = new ReliableChannelGate(executor, clock, new ReliableChannelGate.Transport() {
+            @Override public ByteBuffer encode(SnapshotMessage snapshot) {
+                return protocol.toByteBuffer(snapshot, null);
+            }
             @Override public AsyncTask<Void> open(int channel, ByteBuffer control) {
                 return sendPreparedControl(new OpenChannelMessage(channel, false), control);
             }
@@ -383,6 +388,10 @@ public class RemotePeer implements HostedConnection {
             }
 
             int channel = c;
+            if (channel > 0 && message.isReliable() && message instanceof SnapshotMessage) {
+                reliableChannels.submitSnapshot(channel, (SnapshotMessage) message, openControl(channel));
+                return;
+            }
             ByteBuffer buffer = protocol.toByteBuffer(message, null);
             if (buffer == null || !buffer.hasRemaining()) {
                 return;
@@ -393,10 +402,11 @@ public class RemotePeer implements HostedConnection {
             }
 
             if(message.isReliable()){
-                // Serialization can retire a protocol while holding its own monitor; never acquire it inside the gate.
-                ByteBuffer control = reliableChannels.needsOpen(channel)
-                        ? protocol.toByteBuffer(new OpenChannelMessage(channel, false), null) : null;
-                reliableChannels.submit(channel, buffer, control);
+                if (message instanceof ActionMessage && !(message instanceof SnapshotMessage)) {
+                    reliableChannels.submitAction(channel, buffer, openControl(channel), ((ActionMessage) message).getNetworkId());
+                } else {
+                    reliableChannels.submit(channel, buffer, openControl(channel));
+                }
             } else {
                 NostrRTCChannel chan = room.createChannel(remotePeer, channelName(channel, false), false, false, Integer.valueOf(0), null);
                 room.send(chan, buffer);      
@@ -404,6 +414,11 @@ public class RemotePeer implements HostedConnection {
         } catch (Throwable ex) {
             log.log(Level.FINEST, "Failed to send message to peer " + remotePeer, ex);
         }
+    }
+
+    private ByteBuffer openControl(int channel) {
+        return reliableChannels.needsOpen(channel)
+                ? protocol.toByteBuffer(new OpenChannelMessage(channel, false), null) : null;
     }
 
     @Override

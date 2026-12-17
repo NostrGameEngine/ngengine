@@ -7,6 +7,7 @@ import java.io.IOException;
 import java.lang.reflect.Field;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
+import java.math.BigInteger;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
@@ -16,6 +17,10 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import org.junit.jupiter.api.Test;
+import org.ngengine.network.components.NetcodeDespawnActionMessage;
+import org.ngengine.network.components.SnapshotMessage;
+import org.ngengine.network.protocol.DynamicSerializerProtocol;
+import org.ngengine.network.protocol.NetworkSafe;
 import org.ngengine.nostr4j.NostrPool;
 import org.ngengine.nostr4j.RTCSettings;
 import org.ngengine.nostr4j.keypair.NostrKeyPair;
@@ -36,6 +41,164 @@ import org.ngengine.platform.transport.RTCTransportListener;
 import org.ngengine.runner.Runner;
 
 final class RemotePeerReliableChannelTest {
+    @NetworkSafe
+    public static class StateMessage extends SnapshotMessage {
+        public int value;
+
+        public StateMessage() {}
+
+        StateMessage(int id, int value) {
+            setNetworkId(BigInteger.valueOf(id));
+            setReliable(true);
+            this.value = value;
+        }
+    }
+
+    @Test void onlyLatestUnsentStateReachesTheDiffEncoderAndTheReceiver() throws Exception {
+        try (PeerFixture f = new PeerFixture()) {
+            Deferred<Void> first = new Deferred<>();
+            f.peer.reliableSend = ignored -> first.task;
+            for (int i = 1; i <= 1000; i++) f.peer.send(2, new StateMessage(7, i));
+            assertEquals(1, f.peer.reliableChannelDiagnostic().pendingCount());
+            assertEquals(0, f.peer.reliableChannelDiagnostic().pendingBytes());
+            f.peer.handleOpenChannel(new OpenChannelMessage(2, true));
+            f.peer.reliableSend = ignored -> AsyncTask.completed(null);
+            for (int i = 1001; i <= 2000; i++) {
+                f.peer.send(2, new StateMessage(7, i));
+                f.peer.send(2, new StateMessage(8, -i));
+            }
+            assertEquals(3, f.peer.reliableChannelDiagnostic().pendingCount());
+            assertEquals(1, f.peer.frames.size());
+            first.resolve.accept(null);
+            f.peer.send(2, new StateMessage(7, 2000)); // SKIP must release its slot.
+            f.peer.send(2, new StateMessage(7, 2001));
+            assertEquals(4, f.peer.frames.size());
+            DynamicSerializerProtocol receiver = new DynamicSerializerProtocol(true, id -> {}, 0);
+            List<Integer> values = new ArrayList<>();
+            for (byte[] bytes : f.peer.frames) {
+                StateMessage state = (StateMessage) receiver.toMessage(ByteBuffer.wrap(bytes), true);
+                values.add(state.value);
+                assertEquals(BigInteger.valueOf(state.value < 0 ? 8 : 7), state.getNetworkId());
+            }
+            assertEquals(List.of(1000, 2000, -2000, 2001), values);
+            assertEquals(0, f.peer.reliableChannelDiagnostic().pendingCount());
+            assertEquals(0, f.peer.reliableChannelDiagnostic().pendingBytes());
+            assertTrue(f.reasons.isEmpty());
+            receiver.retire();
+        }
+    }
+
+    @Test void latestStateIsPerPeerAndRetirementDropsOnlyThatPeersBacklog() throws Exception {
+        try (PeerFixture slow = new PeerFixture(); PeerFixture fast = new PeerFixture()) {
+            StateMessage shared = new StateMessage(5, 1);
+            slow.peer.send(2, shared);
+            fast.peer.send(2, shared);
+            fast.peer.handleOpenChannel(new OpenChannelMessage(2, true));
+            fast.peer.send(2, new StateMessage(5, 2));
+            slow.peer.send(2, new StateMessage(5, 3));
+            assertEquals(2, fast.peer.frames.size());
+            assertEquals(1, slow.peer.reliableChannelDiagnostic().pendingCount());
+            slow.peer.retireReliableChannels();
+            slow.peer.handleOpenChannel(new OpenChannelMessage(2, true));
+            assertTrue(slow.peer.frames.isEmpty());
+            assertEquals(0, slow.peer.reliableChannelDiagnostic().pendingCount());
+            fast.peer.send(2, new StateMessage(5, 4));
+            assertEquals(3, fast.peer.frames.size());
+        }
+    }
+
+    @Test void entityActionsFenceOnlyTheirOwnStateDuringLargeMapBursts() throws Exception {
+        try (PeerFixture f = new PeerFixture()) {
+            for (int tick = 1; tick <= 3; tick++) {
+                for (int entity = 0; entity < 508; entity++) {
+                    f.peer.send(2, new StateMessage(entity, tick));
+                }
+                if (tick < 3) {
+                    NetcodeDespawnActionMessage despawn = new NetcodeDespawnActionMessage();
+                    despawn.setNetworkId(BigInteger.ZERO);
+                    f.peer.send(2, despawn);
+                }
+            }
+            // Only entity zero has three generations. All other entities have a single latest state.
+            assertTrue(f.reasons.isEmpty());
+            assertEquals(512, f.peer.reliableChannelDiagnostic().pendingCount());
+            f.peer.handleOpenChannel(new OpenChannelMessage(2, true));
+            assertEquals(512, f.peer.frames.size());
+            DynamicSerializerProtocol receiver = new DynamicSerializerProtocol(true, id -> {}, 0);
+            try {
+                List<Integer> order = new ArrayList<>();
+                for (byte[] bytes : f.peer.frames) {
+                    Message message = receiver.toMessage(ByteBuffer.wrap(bytes), true);
+                    if (message instanceof NetcodeDespawnActionMessage) {
+                        order.add(-1);
+                    } else {
+                        StateMessage state = (StateMessage) message;
+                        if (state.getNetworkId().signum() == 0) order.add(state.value);
+                        else assertEquals(3, state.value);
+                    }
+                }
+                assertEquals(List.of(1, -1, 2, -1, 3), order);
+            } finally {
+                receiver.retire();
+            }
+        }
+    }
+
+    @Test void fullMapStateCannotStarveReliableEvents() throws Exception {
+        try (PeerFixture f = new PeerFixture()) {
+            Deferred<Void> first = new Deferred<>();
+            f.peer.reliableSend = ignored -> first.task;
+            f.peer.send(2, new StateMessage(0, 1));
+            f.peer.handleOpenChannel(new OpenChannelMessage(2, true));
+            f.peer.reliableSend = ignored -> AsyncTask.completed(null);
+            for (int tick = 2; tick <= 10; tick++) {
+                for (int i = 0; i < 300; i++) f.peer.send(2, new StateMessage(i, tick));
+            }
+            f.peer.send(2, new OpenChannelMessage(45));
+            assertTrue(f.reasons.isEmpty());
+            assertEquals(302, f.peer.reliableChannelDiagnostic().pendingCount());
+            first.resolve.accept(null);
+            assertEquals(302, f.peer.frames.size());
+            assertEquals(0, f.peer.reliableChannelDiagnostic().pendingCount());
+            assertTrue(f.reasons.isEmpty());
+        }
+    }
+
+    @Test void queuedStateRemainsBoundedButCanBeReplacedAtCapacity() throws Exception {
+        try (PeerFixture f = new PeerFixture()) {
+            for (int i = 0; i < ReliableChannelGate.MAX_PENDING_SNAPSHOTS; i++) {
+                f.peer.send(2, new StateMessage(i, 1));
+            }
+            f.peer.send(2, new StateMessage(0, 2));
+            assertTrue(f.reasons.isEmpty());
+            assertEquals(ReliableChannelGate.MAX_PENDING_SNAPSHOTS, f.peer.reliableChannelDiagnostic().pendingCount());
+            f.peer.send(2, new StateMessage(ReliableChannelGate.MAX_PENDING_SNAPSHOTS, 1));
+            assertEquals(1, f.reasons.size());
+            assertEquals(0, f.peer.reliableChannelDiagnostic().pendingCount());
+        }
+    }
+
+    @Test void reliableActionsAreNeverReplacedOrCrossedByNewerState() throws Exception {
+        try (PeerFixture f = new PeerFixture()) {
+            f.peer.send(2, new StateMessage(7, 90));
+            f.peer.send(2, new StateMessage(7, 0));
+            f.peer.send(2, new OpenChannelMessage(41));
+            f.peer.send(2, new OpenChannelMessage(42));
+            f.peer.send(2, new StateMessage(7, 50));
+            f.peer.send(2, new StateMessage(7, 100));
+            f.peer.handleOpenChannel(new OpenChannelMessage(2, true));
+            assertEquals(4, f.peer.frames.size());
+            DynamicSerializerProtocol receiver = new DynamicSerializerProtocol(true, id -> {}, 0);
+            List<Message> messages = new ArrayList<>();
+            for (byte[] bytes : f.peer.frames) messages.add(receiver.toMessage(ByteBuffer.wrap(bytes), true));
+            assertEquals(0, ((StateMessage) messages.get(0)).value);
+            assertEquals(new OpenChannelMessage(41), messages.get(1));
+            assertEquals(new OpenChannelMessage(42), messages.get(2));
+            assertEquals(100, ((StateMessage) messages.get(3)).value);
+            receiver.retire();
+        }
+    }
+
     @Test void ackTimeoutDiagnosticRetainsExactChannelAndPreTeardownQueue() {
         Harness h = new Harness();
         h.submit(193, frame(1)); h.submit(193, frame(2));

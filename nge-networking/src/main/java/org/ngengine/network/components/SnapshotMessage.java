@@ -2,10 +2,18 @@ package org.ngengine.network.components;
 
 import org.ngengine.network.protocol.DiffableMessage;
 
+/**
+ * A detached description of current state. Applying only the latest instance in a diff group must
+ * be sufficient. Never mutate a submitted snapshot or its payload: encoding may be deferred until
+ * the peer can send it. Use a reliable {@link ActionMessage} for events that must not be skipped.
+ */
 public abstract class SnapshotMessage extends ActionMessage implements DiffableMessage {
 
+    /** Reliable lifecycle actions on this channel are ordered with the states they delimit. */
+    public static final int CHANNEL = 2;
+
     public SnapshotMessage() {
-        this.setChannel(2);
+        this.setChannel(CHANNEL);
     }
 
     @Override

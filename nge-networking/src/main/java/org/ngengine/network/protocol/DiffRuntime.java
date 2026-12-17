@@ -37,9 +37,10 @@ final class DiffRuntime {
     private long retainedBytes;
     private long nextPacketId = 1L;
 
-    private void reserveGroup() throws IOException {
+    // Each direction can represent a full map. Keep byte and global quotas shared across both.
+    private void reserveGroup(int directionSize) throws IOException {
         synchronized (DiffRuntime.class) {
-            if (senderGroups.size() + receiverGroups.size() >= MAX_PEER_GROUPS || liveGroups >= MAX_GLOBAL_GROUPS) {
+            if (directionSize >= MAX_PEER_GROUPS || liveGroups >= MAX_GLOBAL_GROUPS) {
                 throw new IOException("Diff group retention bound exceeded");
             }
             liveGroups++;
@@ -188,7 +189,7 @@ final class DiffRuntime {
 
         GroupSendState state = senderGroups.get(group);
         if (state == null) {
-            reserveGroup();
+            reserveGroup(senderGroups.size());
             state = new GroupSendState();
             state.messageClass = message.getClass();
             senderGroups.put(group, state);
@@ -328,7 +329,7 @@ final class DiffRuntime {
         if (state == null) {
             if (lane == LANE_UNRELIABLE) return DecodeResult.dropped();
             if (mode != MODE_FULL) throw new IOException("Reliable diff requires an initial FULL");
-            reserveGroup();
+            reserveGroup(receiverGroups.size());
             state = new GroupReceiveState();
             state.messageClass = messageClass;
             receiverGroups.put(group, state);

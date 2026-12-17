@@ -153,6 +153,7 @@ public class DynamicSerializerProtocol implements MessageProtocol {
     private static final ByteBuffer EMPTY_MESSAGE_BUFFER = ByteBuffer.allocate(0).asReadOnlyBuffer();
     private static final long DIFF_BODY_MODE_FULL = 0L;
     public static final int MAX_FRAME_BYTES = 128 * 1024;
+    public static final int MAX_DIFF_GROUPS_PER_PEER = DiffRuntime.MAX_PEER_GROUPS;
     public static final int MAX_COLLECTION_ITEMS = 4096;
     public static final int MAX_STRING_BYTES = 64 * 1024;
     public static final int MAX_CLASSES = 512;
