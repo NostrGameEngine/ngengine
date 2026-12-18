@@ -111,9 +111,37 @@ function bindSoftKeyboard(canvas){
 
     const positionEditor = () => {
         if (!nativeEditor) return;
+        const { bar, field } = nativeEditor;
         const vv = window.visualViewport;
-        const overlap = vv ? Math.max(0, window.innerHeight - vv.offsetTop - vv.height) : 0;
-        nativeEditor.bar.style.bottom = `max(${overlap + 8}px, env(safe-area-inset-bottom))`;
+        const left = Math.max(0, vv?.offsetLeft || 0);
+        const top = Math.max(0, vv?.offsetTop || 0);
+        const width = Math.max(0, vv?.width ?? window.innerWidth);
+        const height = Math.max(0, vv?.height ?? window.innerHeight);
+        const layoutWidth = document.documentElement.clientWidth || window.innerWidth;
+        const layoutHeight = document.documentElement.clientHeight || window.innerHeight;
+        const right = left + width;
+        const bottom = top + height;
+        const gutter = width < 100 || height < 55 ? 2 : 5;
+        const idealHeight = field.tagName === "TEXTAREA" ? 57 : 34;
+        // Fixed coordinates refer to the layout viewport. Center within the
+        // visible part, allowing for Safari's horizontal and vertical pan.
+        // The safe area only reduces the usable interval when it intersects it.
+        const firstX = `max(${left}px, env(safe-area-inset-left, 0px))`;
+        const lastX = `min(${right}px, calc(${layoutWidth}px - env(safe-area-inset-right, 0px)))`;
+        const firstY = `max(${top}px, env(safe-area-inset-top, 0px))`;
+        const lastY = `min(${bottom}px, calc(${layoutHeight}px - env(safe-area-inset-bottom, 0px)))`;
+        const usableWidth = `calc(${lastX} - ${firstX} - ${2 * gutter}px)`;
+        const usableHeight = `calc(${lastY} - ${firstY} - ${2 * gutter}px)`;
+        const editorWidth = `max(0px, min(520px, ${usableWidth}))`;
+        const editorHeight = `max(0px, min(${idealHeight}px, ${usableHeight}))`;
+
+        bar.style.left = `calc(${firstX} + (${lastX} - ${firstX} - ${editorWidth}) / 2)`;
+        bar.style.top = `calc(${lastY} - ${editorHeight} - ${gutter}px)`;
+        bar.style.width = editorWidth;
+        bar.style.height = editorHeight;
+        bar.style.padding = height < 38 ? "0 1px" : "2px";
+        bar.style.gap = width < 125 ? "2px" : "4px";
+        nativeEditor.done.style.maxWidth = width < 125 ? "42%" : "";
     };
 
     const setEditorValue = (editor, value, start, end) => {
@@ -142,7 +170,7 @@ function bindSoftKeyboard(canvas){
         // canvas (which can be rotated or obscured by the native keyboard).
         const bar = document.createElement("form");
         bar.id = "ngeSoftKeyboardEditor";
-        bar.style.cssText = "position:fixed;left:max(8px,env(safe-area-inset-left));right:max(8px,env(safe-area-inset-right));bottom:8px;display:none;align-items:center;gap:8px;padding:8px;box-sizing:border-box;z-index:2147483647;color:#fff4d6;background:#102124;border:2px solid #d28538;border-radius:10px;font:16px system-ui;user-select:text";
+        bar.style.cssText = "position:fixed;display:none;align-items:stretch;gap:4px;padding:2px;margin:0;box-sizing:border-box;z-index:2147483647;color:#fff4d6;background:#102124;border:1px solid #d28538;border-radius:6px;font:16px system-ui;user-select:text";
         const field = document.createElement(multiline && !secret ? "textarea" : "input");
         if (field.tagName === "INPUT") field.type = secret ? "password" : "text";
         else field.rows = 2;
@@ -153,13 +181,13 @@ function bindSoftKeyboard(canvas){
         field.setAttribute("autocorrect", "off");
         field.spellcheck = false;
         field.setAttribute("enterkeyhint", multiline && !secret ? "enter" : "done");
-        field.style.cssText = "flex:1;min-width:0;min-height:44px;max-height:88px;box-sizing:border-box;padding:6px 9px;border:1px solid #d28538;border-radius:6px;color:#fff4d6;background:#182e31;font:16px system-ui;user-select:text;-webkit-user-select:text;resize:none";
+        field.style.cssText = "flex:1 1 0;min-width:0;min-height:0;box-sizing:border-box;padding:0 6px;margin:0;border:1px solid #d28538;border-radius:4px;color:#fff4d6;background:#182e31;font:16px/1.1 system-ui;user-select:text;-webkit-user-select:text;resize:none;outline-offset:-1px";
         const done = document.createElement("button");
         done.type = "submit";
         done.textContent = /^it\b/i.test(document.documentElement.lang || navigator.language || "") ? "Fine" : "Done";
-        done.style.cssText = "min-height:44px;padding:0 12px;border:1px solid #d28538;border-radius:6px;background:#ffca62;color:#211809;font:600 16px system-ui;touch-action:manipulation";
+        done.style.cssText = "flex:0 0 auto;min-width:0;min-height:0;overflow:hidden;padding:0 7px;margin:0;border:1px solid #d28538;border-radius:4px;background:#ffca62;color:#211809;font:600 16px/1.05 system-ui;touch-action:manipulation;outline-offset:-1px";
         bar.append(field, done);
-        const editor = { id, bar, field, last: null, composing: false };
+        const editor = { id, bar, field, done, last: null, composing: false };
         const publishEdit = (finish = false) => {
             if (editor !== nativeEditor || (editor.composing && !finish)) return;
             let anchor = field.selectionStart;
@@ -215,7 +243,12 @@ function bindSoftKeyboard(canvas){
                 positionEditor();
             }
             field.focus({ preventScroll: true });
-            if (!nativeEditor) field.setSelectionRange(field.value.length, field.value.length);
+            if (nativeEditor) {
+                // Safari can finish moving the visual viewport a frame after focus.
+                window.requestAnimationFrame(positionEditor);
+            } else {
+                field.setSelectionRange(field.value.length, field.value.length);
+            }
             if (navigator.virtualKeyboard && typeof navigator.virtualKeyboard.show === "function") {
                 const result = navigator.virtualKeyboard.show();
                 if (result && typeof result.catch === "function") result.catch(() => {});

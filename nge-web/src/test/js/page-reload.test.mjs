@@ -11,7 +11,7 @@ test('window binding reloads the current page once for repeated restart requests
     let reloads = 0;
     const context = vm.createContext({
         Binds: { addEventListener: (name, callback) => listeners.set(name, callback) },
-        window: { location: { reload() { reloads++; } } },
+        window: { addEventListener() {}, location: { reload() { reloads++; } } },
         document: {},
         navigator: {},
         console,
