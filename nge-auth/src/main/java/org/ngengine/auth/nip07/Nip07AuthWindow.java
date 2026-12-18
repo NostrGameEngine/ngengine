@@ -73,11 +73,11 @@ public class Nip07AuthWindow extends NWindow<AuthConfig> {
 
         signer.getPublicKey().then(pk->{
             opt.getStrategy().getCallback().accept(signer);
-            close();
+            closeAndShowPrevious();
             return null;
         }).catchException(ex->{
             getManager().showToast(new Exception("Unable to authenticate with NIP-07 extension: "+ex.getMessage(), ex));
-            close();
+            closeAndShowPrevious();
         });
         
     }

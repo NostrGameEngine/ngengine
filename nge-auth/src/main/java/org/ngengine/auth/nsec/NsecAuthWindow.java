@@ -80,12 +80,14 @@ public class NsecAuthWindow extends NWindow<AuthConfig> {
         setTitle("Private Key Authentication");
 
         setBackAction(win -> {
-            close();
+            closeAndShowPrevious();
         });
 
         NTextInput nsecInput = new NTextInput();
         {
             nsecInput.setLabel("Enter your nsec or ncryptsec private key or create a new one");
+            nsecInput.setName("auth.nsec.key");
+            nsecInput.setSingleLine(true);
             nsecInput.setPreferredWidth(this.getPreferredSize().x * 0.6f);
             nsecInput.setIsSecretInput(true);
             nsecInput.setGenerateAction(() -> {
@@ -118,7 +120,8 @@ public class NsecAuthWindow extends NWindow<AuthConfig> {
 
                     // getManager().enqueueInThread(()->{
                         if (nsecInput.getText().isEmpty()) {
-                            authFailed(opt, new Exception("Nsec is empty"));
+                            getManager().showToast(new IllegalArgumentException("Nsec is empty"));
+                            return;
                         }
 
                         if (!rememberMe.isChecked()) {
@@ -159,7 +162,7 @@ public class NsecAuthWindow extends NWindow<AuthConfig> {
         }
   
         strategy.getCallback().accept(signer);
-        close();
+        closeAndShowPrevious();
     }
 
     /**
@@ -182,6 +185,7 @@ public class NsecAuthWindow extends NWindow<AuthConfig> {
 
         NTextInput passphraseInput = new NTextInput();
         passphraseInput.setLabel("Please enter the passphrase to decrypt the private key");
+        passphraseInput.setSingleLine(true);
         passphraseInput.setIsSecretInput(true);
         windowContent.addChild(passphraseInput);
 
@@ -248,6 +252,7 @@ public class NsecAuthWindow extends NWindow<AuthConfig> {
 
         NTextInput passphraseInput = new NTextInput();
         passphraseInput.setLabel("Please enter a passphrase that will be used to encrypt the private key before storing it");
+        passphraseInput.setSingleLine(true);
         passphraseInput.setIsSecretInput(true);
         windowContent.addChild(passphraseInput);
 

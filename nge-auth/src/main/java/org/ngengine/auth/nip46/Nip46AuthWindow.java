@@ -33,29 +33,27 @@
 package org.ngengine.auth.nip46;
 
 import com.jme3.math.Vector3f;
-import org.ngengine.gui.component.SpringGridLayout;
+import com.jme3.texture.Image;
+import com.jme3.texture.Texture;
+import com.jme3.texture.Texture2D;
+import com.jme3.util.BufferUtils;
 import org.ngengine.gui.guix.NLoadingSpinner;
-import org.ngengine.gui.guix.NQrViewer;
 import org.ngengine.gui.guix.NTextInput;
-import org.ngengine.gui.guix.NVSpacer;
-import org.ngengine.gui.guix.NQrViewer.ErrorCorrectionLevel;
 import org.ngengine.gui.guix.containers.NColumn;
+import org.ngengine.gui.guix.containers.NPanel;
+import org.ngengine.gui.component.QuadBackgroundComponent;
+import org.ngengine.gui.qr.QrCode;
 import org.ngengine.gui.guix.win.NWindow;
 import org.ngengine.gui.guix.win.NToast.ToastType;
 
-import java.io.UnsupportedEncodingException;
-import java.net.MalformedURLException;
-import java.net.URISyntaxException;
 import java.util.function.Consumer;
 import java.util.logging.Logger;
 import org.ngengine.auth.AuthConfig;
-import org.ngengine.auth.AuthStrategy;
-import org.ngengine.gui.Axis;
 import org.ngengine.gui.Button;
-import org.ngengine.gui.Container;
 import org.ngengine.gui.FillMode;
 import org.ngengine.gui.HAlignment;
 import org.ngengine.gui.Label;
+import org.ngengine.gui.guix.containers.NContainer;
 import org.ngengine.nostr4j.keypair.NostrKeyPair;
 import org.ngengine.nostr4j.nip46.BunkerUrl;
 import org.ngengine.nostr4j.nip46.Nip46AppMetadata;
@@ -69,9 +67,16 @@ public class Nip46AuthWindow extends NWindow<AuthConfig> {
     private static final Logger logger = Logger.getLogger(Nip46AuthWindow.class.getName());
     protected NostrNIP46Signer signer;
     protected NostrconnectUrl nostrConnectUrl = null;
+    private boolean qrRequested;
+    private boolean listening;
+    private boolean dismissed;
+    private boolean connecting;
+    private boolean storedAuthFailed;
+    private boolean storedAuthAttempted;
+    private NTextInput bunkerField;
 
     protected Consumer<Throwable> onChallenge(String challenge, String data) {
-        logger.fine("Challenge received: " + challenge + ", data: " + data);
+        logger.fine("Remote signer requested a challenge.");
         AsyncTask<Nip46ChallengeWindow> win = NGEPlatform.get().wrapPromise((res, rej) -> {
             Nip46ChallengeWindow w = getManager().showWindow(Nip46ChallengeWindow.class,
                     new String[] { challenge, data }
@@ -83,7 +88,7 @@ public class Nip46AuthWindow extends NWindow<AuthConfig> {
             getManager().runInThread(() -> {
                 logger.info("Challenge closed");
                 win.then(w -> {
-                    w.close();
+                    w.closeAndShowPrevious();
                     return null;
                 });
             });
@@ -92,186 +97,268 @@ public class Nip46AuthWindow extends NWindow<AuthConfig> {
 
     @Override
     protected void compose(Vector3f size, AuthConfig opt) throws Exception {
-        AuthStrategy strategy = opt.getStrategy();
-        if (opt.getForNpub() != null) {
-            renderLoadingScreen(size, opt, "Please check your remote signer...");
+        setBackAction(win -> {
+            dismissed = true;
+            if (signer != null) signer.close();
+            closeAndShowPrevious();
+        });
+        if (opt.getForNpub() != null && !storedAuthFailed) {
+            renderLoadingScreen(size, opt, "Check your remote signer.");
+            if (!storedAuthAttempted) {
+                storedAuthAttempted = true;
+                connecting = true;
+                try {
+                    signer = (NostrNIP46Signer) opt.getAuth().load(opt.getForNpub(), null);
+                    attachChallengeHandler(opt);
+                    getManager().runInThread(() -> finish(opt, signer, size));
+                } catch (Exception ex) {
+                    connecting = false;
+                    storedAuthFailed = true;
+                    getManager().showToast(ex);
+                    invalidate();
+                }
+            }
+        } else if (connecting) {
+            renderLoadingScreen(size, opt, null);
+        } else if (qrRequested) {
+            renderQrScreen(size, opt);
         } else {
             renderAuthScreen(size, opt);
-        }
-        if (this.signer == null) {
-            if (opt.getForNpub() != null) {
-                try {
-                    this.signer = (NostrNIP46Signer) opt.getAuth().load(opt.getForNpub(), null);
-                    this.signer.setChallengeHandler((v1, v2) -> {
-                        try {
-                            return onChallenge(v1, v2);
-                        } catch (Exception e) {
-                            logger.warning("Failed to run in thread: " + e.getMessage());
-                            return null;
-                        }
-                    }, strategy.getNip46RemoteIdentityStrategy().getChallengeTimeout());
-
-                    logger.fine("Signer is connected");
-                    getManager().runInThread(() -> {
-                        try {
-                            auth(opt, this.signer);
-                        } catch (Exception ex) {
-                            getManager().showToast(ex);
-
-                            renderAuthScreen(size, opt);
-                        }
-                    });
-
-                } catch (Exception e) {
-                    getManager().showToast(e);
-                    renderAuthScreen(size, opt);
-                }
-                // return null;
-                // });
-
-            } else {
-                NostrKeyPair appKeyPair = strategy.getNip46RemoteIdentityStrategy().getAppKeyPair();
-                Nip46AppMetadata appMetadata = strategy.getNip46RemoteIdentityStrategy().getMetadata();
-                this.signer = new NostrNIP46Signer(appMetadata, appKeyPair);
-                this.signer.setChallengeHandler((v1, v2) -> {
-                    try {
-                        return onChallenge(v1, v2);
-                    } catch (Exception e) {
-                        logger.warning("Failed to run in thread: " + e.getMessage());
-                        return null;
-                    }
-                }, strategy.getNip46RemoteIdentityStrategy().getChallengeTimeout());
-                if (strategy.getNip46RemoteIdentityStrategy().isAllowNostrConnect()) {
-                    this.signer.listen(strategy.getNip46RemoteIdentityStrategy().getRelays(), src -> {
-                        getManager().runInThread(() -> {
-                            nostrConnectUrl = src;
-                            invalidate();
-                        });
-                    }, strategy.getNip46RemoteIdentityStrategy().getTimeout()).then(signer -> {
-                        getManager().runInThread(() -> {
-                            logger.fine("Signer is connected via nostrconnect flow");
-                            try {
-                                auth(opt, signer);
-                            } catch (Exception ex) {
-                                getManager().showToast(ex);
-                                renderAuthScreen(size, opt);
-                            }
-                        });
-                        return null;
-                    });
-                }
+            if (!opt.getStrategy().getNip46RemoteIdentityStrategy().isAllowBunker() && !listening) {
+                startQr(size, opt);
             }
         }
     }
 
+    private void attachChallengeHandler(AuthConfig opt) {
+        signer.setChallengeHandler((challenge, data) -> {
+            if (dismissed) return null;
+            try {
+                return onChallenge(challenge, data);
+            } catch (Exception ex) {
+                logger.warning("Failed to open the remote signer challenge.");
+                return null;
+            }
+        }, opt.getStrategy().getNip46RemoteIdentityStrategy().getChallengeTimeout());
+    }
+
+    private void ensureSigner(AuthConfig opt) {
+        if (signer != null) return;
+        var strategy = opt.getStrategy().getNip46RemoteIdentityStrategy();
+        Nip46AppMetadata metadata = strategy.getMetadata();
+        NostrKeyPair appKeyPair = strategy.getAppKeyPair();
+        signer = new NostrNIP46Signer(metadata, appKeyPair);
+        attachChallengeHandler(opt);
+    }
+
+    private void startQr(Vector3f size, AuthConfig opt) {
+        var strategy = opt.getStrategy().getNip46RemoteIdentityStrategy();
+        if (!strategy.isAllowNostrConnect()) return;
+        qrRequested = true;
+        invalidate();
+        if (listening) return;
+        listening = true;
+        try {
+            ensureSigner(opt);
+            signer.listen(strategy.getRelays(), url -> getManager().runInThread(() -> {
+                nostrConnectUrl = url;
+                if (!dismissed && qrRequested && !connecting) invalidate();
+            }), strategy.getTimeout()).then(connected -> {
+                getManager().runInThread(() -> finish(opt, connected, size));
+                return null;
+            }).catchException(ex -> getManager().runInThread(() -> {
+                listening = false;
+                nostrConnectUrl = null;
+                if (!dismissed && qrRequested && !connecting) {
+                    qrRequested = false;
+                    getManager().showToast(ToastType.WARNING, "Could not start the remote signer QR code.");
+                    invalidate();
+                }
+            }));
+        } catch (Exception ex) {
+            listening = false;
+            qrRequested = false;
+            getManager().showToast(ToastType.WARNING, "Could not start the remote signer QR code.");
+            invalidate();
+        }
+    }
+
+    private void finish(AuthConfig opt, NostrNIP46Signer connected, Vector3f size) {
+        if (dismissed) return;
+        try {
+            auth(opt, connected);
+            dismissed = true;
+        } catch (Exception ex) {
+            connecting = false;
+            storedAuthFailed = true;
+            qrRequested = false;
+            getManager().showToast(ToastType.WARNING, "Could not complete the remote signer login.");
+            invalidate();
+        }
+    }
+
     protected void renderLoadingScreen(Vector3f size, AuthConfig opt, String msg) {
-        setTitle("Authenticating");
+        setTitle("NIP-46");
         getContent().clearChildren();
         NColumn content = getContent().addCol();
+        Label label = new Label(msg == null ? "Connecting to remote signer…" : msg);
+        label.setTextHAlignment(HAlignment.Center);
+        content.addChild(label);
+        NLoadingSpinner spinner = new NLoadingSpinner();
+        float side = getManager().getLogicalHeight() * .06f;
+        spinner.setPreferredSize(new Vector3f(side, side, 0));
+        content.addChild(spinner);
+    }
 
-        if (msg != null) {
-            Label label = new Label(msg);
-            label.setTextHAlignment(HAlignment.Center);
-            content.addChild(label);
+    private Texture2D qrTexture;
+    private NostrconnectUrl renderedQrUrl;
+
+    private void renderQrScreen(Vector3f size, AuthConfig opt) {
+        setTitle("NIP-46");
+        var content = getContent();
+        content.clearChildren();
+        float viewportWidth = getManager().getLogicalWidth();
+        float viewportHeight = getManager().getLogicalHeight();
+        boolean narrow = viewportWidth < viewportHeight * 1.15f;
+        NContainer layout;
+        if (narrow) {
+            var column = content.addCol();
+            column.setFillMode(FillMode.None, FillMode.None);
+            layout = column;
+        } else {
+            var row = content.addRow();
+            row.setFillMode(FillMode.None, FillMode.None);
+            layout = row;
         }
-        // LoadingSpinner spinner = new LoadingSpinner();
-        // float dim = Math.min(size.x, size.y);
-        // dim = dim * 0.01f;
-        // if (dim < 32) dim = 32;
-        // spinner.setPreferredSize(new Vector3f(dim, dim, 0));
-        // content.addChild(spinner);
+        if (nostrConnectUrl != null) {
+            String pairingLink = nostrConnectUrl.toString();
+            if (renderedQrUrl != nostrConnectUrl || qrTexture == null) {
+                qrTexture = pairingTexture(pairingLink);
+                renderedQrUrl = nostrConnectUrl;
+            }
+            // The context may use normalized coordinates (height = 1).
+            // Use the viewport, not a pixel floor or the previous window size.
+            float side = Math.min(viewportWidth * (narrow ? .58f : .40f), viewportHeight * .46f);
+            NPanel qr = new NPanel();
+            qr.setName("auth.nip46.pairingCode");
+            qr.setPreferredSize(side, side);
+            qr.setBackground(new QuadBackgroundComponent(qrTexture));
+            layout.addChild(qr);
+        }
+        NColumn controls = layout.addCol();
+        controls.setFillMode(FillMode.Even, FillMode.None);
+        Label instruction = new Label(nostrConnectUrl == null
+                ? "Preparing pairing QR…" : "Scan with a remote signer");
+        instruction.setTextHAlignment(HAlignment.Center);
+        controls.addChild(instruction);
+        if (nostrConnectUrl == null) {
+            NLoadingSpinner spinner = new NLoadingSpinner();
+            float side = viewportHeight * .06f;
+            spinner.setPreferredSize(new Vector3f(side, side, 0));
+            controls.addChild(spinner);
+        } else {
+            String pairingLink = nostrConnectUrl.toString();
+            Button copy = new Button("Copy pairing link");
+            copy.setTextHAlignment(HAlignment.Center);
+            controls.addChild(copy);
+            copy.addClickCommands(src -> NGEPlatform.get().setClipboardContent(pairingLink));
+        }
+        if (opt.getStrategy().getNip46RemoteIdentityStrategy().isAllowBunker()) {
+            Button back = new Button("Use a bunker link");
+            back.setTextHAlignment(HAlignment.Center);
+            controls.addChild(back);
+            back.addClickCommands(src -> {
+                qrRequested = false;
+                invalidate();
+            });
+        }
+    }
+
+    private static Texture2D pairingTexture(String pairingLink) {
+        QrCode qr = QrCode.encodeText(pairingLink, QrCode.Ecc.MEDIUM);
+        int quiet = 4;
+        int side = qr.size + quiet * 2;
+        var pixels = BufferUtils.createByteBuffer(side * side * 4);
+        for (int y = side - 1; y >= 0; y--) {
+            for (int x = 0; x < side; x++) {
+                byte c = (byte) (qr.getModule(x - quiet, y - quiet) ? 0 : 255);
+                pixels.put(c).put(c).put(c).put((byte) 255);
+            }
+        }
+        pixels.flip();
+        Texture2D texture = new Texture2D(new Image(Image.Format.RGBA8, side, side, pixels));
+        texture.setMagFilter(Texture.MagFilter.Nearest);
+        texture.setMinFilter(Texture.MinFilter.NearestNoMipMaps);
+        return texture;
     }
 
     protected void renderAuthScreen(Vector3f size, AuthConfig opt) {
-        setTitle("NIP-46 Auth");
+        setTitle("NIP-46");
         getContent().clearChildren();
         NColumn content = getContent().addCol();
+        var strategy = opt.getStrategy().getNip46RemoteIdentityStrategy();
 
-        AuthStrategy strategy = opt.getStrategy();
-
-        int qrSize = (int) (size.x / 3f);
-        if (qrSize < 300) qrSize = 300;
-
-        if (nostrConnectUrl != null) { // qr code (nostrconnect:// flow)
-            NQrViewer qr = new NQrViewer(nostrConnectUrl.toString());
-            qr.setErrorCorrectionLevel(ErrorCorrectionLevel.LOW);
-            qr.setLabel("Scan with a remote signer");
-
-            qr.setQrSize(qrSize);
-            content.addChild(qr);
-
-            NLoadingSpinner spinner = new NLoadingSpinner();
-            float dim = Math.min(size.x, size.y);
-            dim *= 0.01f;
-            if (dim < 32) dim = 32;
-            spinner.setPreferredSize(new Vector3f(dim, dim, 0));
-            content.addChild(spinner);
+        if (strategy.isAllowBunker()) {
+            if (bunkerField == null) {
+                bunkerField = new NTextInput();
+                bunkerField.setName("auth.nip46.bunker");
+                bunkerField.setLabel("Enter a bunker:// link");
+                bunkerField.setSingleLine(true);
+                bunkerField.setIsSecretInput(true);
+            }
+            bunkerField.setPreferredWidth(size.x * .70f);
+            content.addChild(bunkerField);
+            Button connect = new Button("Connect");
+            connect.setTextHAlignment(HAlignment.Center);
+            content.addChild(connect);
+            connect.addClickCommands(src -> connectBunker(size, opt));
         }
-        if (strategy.getNip46RemoteIdentityStrategy().isAllowBunker()) { // bunker:// - nip05 flow
-            Label bunkerFlowLabel = new Label("Or use the bunker:// token or nip-05 address");
-            bunkerFlowLabel.setTextHAlignment(HAlignment.Center);
-            Container bunkerFlow = new Container(
-                    new SpringGridLayout(Axis.Y, Axis.X, FillMode.None, FillMode.Even));
-            bunkerFlow.addChild(bunkerFlowLabel);
-
-            content.addChild(bunkerFlow);
-
-            NTextInput bunker = new NTextInput();
-            bunker.setPreferredWidth(size.x / 2f);
-            bunkerFlow.addChild(bunker);
-
-            bunker.setIsSecretInput(true);
-
-            bunkerFlow.addChild(new NVSpacer());
-            bunkerFlow.addChild(new NVSpacer());
-
-            Button nip46LoginBtn = new Button("Authenticate");
-            nip46LoginBtn.setTextHAlignment(HAlignment.Center);
-            nip46LoginBtn.addClickCommands(sr -> {
-                nip46LoginBtn.setEnabled(false);
-
-                try {
-                    renderLoadingScreen(size, opt, null);
-                    BunkerUrl bunkerUrl = BunkerUrl.parse(bunker.getText());
-                    logger.info("Authenticate to Bunker URL: " + bunkerUrl);
-                    this.signer.connect(bunkerUrl).catchException(e -> {
-                        getManager().runInThread(() -> {
-                            getManager().showToast(e);
-                            nip46LoginBtn.setEnabled(true);
-                            renderAuthScreen(size, opt);
-                        });
-                    }).then(signer -> {
-                        getManager().runInThread(() -> {
-                            getManager().showToast(ToastType.INFO, "Connected to Bunker");
-                            nip46LoginBtn.setEnabled(true);
-                            try {
-                                auth(opt, signer);
-                            } catch (Exception e) {
-                                getManager().showToast(e);
-                            }
-                        });
-                        return null;
-                    });
-                } catch (MalformedURLException | UnsupportedEncodingException | URISyntaxException e) {
-                    getManager().showToast(e);
-                    renderAuthScreen(size, opt);
-                }
-            });
-
-            bunkerFlow.addChild(nip46LoginBtn);
+        if (strategy.isAllowNostrConnect()) {
+            Button qr = new Button("Show pairing QR code");
+            qr.setName("auth.nip46.qr");
+            qr.setTextHAlignment(HAlignment.Center);
+            content.addChild(qr);
+            qr.addClickCommands(src -> startQr(size, opt));
         }
     }
 
-    protected void auth(AuthConfig opt, NostrNIP46Signer signer) throws Exception {
-        AuthStrategy strategy = opt.getStrategy();
+    private void connectBunker(Vector3f size, AuthConfig opt) {
+        if (dismissed || connecting) return;
+        BunkerUrl url;
+        try {
+            url = BunkerUrl.parse(bunkerField.getText().strip());
+        } catch (Exception ex) {
+            getManager().showToast(ToastType.WARNING, "Enter a valid bunker:// link.");
+            return;
+        }
+        connecting = true;
+        try {
+            ensureSigner(opt);
+            invalidate();
+            signer.connect(url).then(connected -> {
+                getManager().runInThread(() -> finish(opt, connected, size));
+                return null;
+            }).catchException(ex -> getManager().runInThread(() -> failConnection(size, opt)));
+        } catch (Exception ex) {
+            failConnection(size, opt);
+        }
+    }
 
+    private void failConnection(Vector3f size, AuthConfig opt) {
+        if (dismissed) return;
+        connecting = false;
+        getManager().showToast(ToastType.WARNING, "Could not connect to the remote signer.");
+        invalidate();
+    }
+
+    protected void auth(AuthConfig opt, NostrNIP46Signer signer) throws Exception {
         try {
             opt.getAuth().save(signer, null);
         } catch (Exception e) {
             getManager().showToast(e);
         }
 
-        strategy.getCallback().accept(signer);
-        close();
+        opt.getStrategy().getCallback().accept(signer);
+        closeAndShowPrevious();
     }
 }

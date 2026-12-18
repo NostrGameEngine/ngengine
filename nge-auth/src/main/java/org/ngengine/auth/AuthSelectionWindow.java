@@ -77,6 +77,19 @@ public class AuthSelectionWindow extends NWindow<AuthStrategy> {
         invalidate();
     }
 
+    /** Allows application-specific choices and explicit constructors on AOT targets. */
+    protected Auth createAuth(Class<? extends Auth> type, AuthStrategy strategy) throws Exception {
+        return type.getDeclaredConstructor(AuthStrategy.class).newInstance(strategy);
+    }
+
+    protected String getAuthButtonText(Auth auth) {
+        return auth.getNewIdentityText();
+    }
+
+    protected void openNewIdentity(Auth auth) {
+        auth.open(getManager(), null);
+    }
+
     private Button playerButton(String npub, Auth auth) {
         PlayerManagerComponent playerManager = auth.getOptions().getStrategy().getPlayerManager();
         Player player = playerManager != null ? playerManager.getPlayer(NostrPublicKey.fromBech32(npub)) : null;
@@ -143,7 +156,7 @@ public class AuthSelectionWindow extends NWindow<AuthStrategy> {
                     authClass,
                     k -> {
                         try {
-                            return authClass.getDeclaredConstructor(AuthStrategy.class).newInstance(strategy);
+                            return createAuth(authClass, strategy);
                         } catch (Exception e) {
                             throw new RuntimeException("Failed to initialize auth method: " + authClass.getSimpleName(), e);
                         }
@@ -155,10 +168,8 @@ public class AuthSelectionWindow extends NWindow<AuthStrategy> {
                         Button storedIdentityButton = playerButton(npub, auth);
                         stored.addChild(storedIdentityButton);
                     }
-                    Button newIdentity = new Button(auth.getNewIdentityText());
-                    newIdentity.addClickCommands(src -> {
-                        auth.open(getManager(), null);
-                    });
+                    Button newIdentity = new Button(getAuthButtonText(auth));
+                    newIdentity.addClickCommands(src -> openNewIdentity(auth));
                     content.addChild(newIdentity);
                 }
             } catch (Exception e) {
