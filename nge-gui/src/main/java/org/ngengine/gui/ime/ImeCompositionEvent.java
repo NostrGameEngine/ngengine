@@ -51,6 +51,15 @@ public class ImeCompositionEvent {
     
     private boolean finished = false;
     private boolean multiline = false;
+    private boolean secret;
+
+    public boolean isSecret() {
+        return secret;
+    }
+
+    public void setSecret(boolean secret) {
+        this.secret = secret;
+    }
 
     private Runnable end = () -> {
         finished = true;

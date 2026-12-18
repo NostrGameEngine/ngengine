@@ -97,12 +97,125 @@ function bindSoftKeyboard(canvas){
         return input;
     };
 
+    let nativeEditor = null;
+
+    const removeEditor = () => {
+        if (!nativeEditor) return;
+        const { bar, field } = nativeEditor;
+        nativeEditor.last = null;
+        nativeEditor = null;
+        field.value = ""; // especially important for password fields
+        if (document.activeElement === field) field.blur();
+        bar.remove();
+    };
+
+    const positionEditor = () => {
+        if (!nativeEditor) return;
+        const vv = window.visualViewport;
+        const overlap = vv ? Math.max(0, window.innerHeight - vv.offsetTop - vv.height) : 0;
+        nativeEditor.bar.style.bottom = `max(${overlap + 8}px, env(safe-area-inset-bottom))`;
+    };
+
+    const setEditorValue = (editor, value, start, end) => {
+        const { field } = editor;
+        if (field.value !== value) field.value = value;
+        const from = Math.min(start, end);
+        const to = Math.max(start, end);
+        const direction = start > end ? "backward" : "forward";
+        if (field.selectionStart !== from || field.selectionEnd !== to
+                || (from !== to && field.selectionDirection !== direction)) {
+            field.setSelectionRange(from, to, direction);
+        }
+        editor.last = [field.value, start, end];
+    };
+
+    const createEditor = (id, value, start, end, secret, multiline) => {
+        removeEditor();
+        // A legacy boolean request may have made its own hidden bridge.
+        // Leave exactly one element holding this input ID.
+        if (input) {
+            input.value = "";
+            input.remove();
+            input = null;
+        }
+        // Keep the editable control in the actual page, independent of the
+        // canvas (which can be rotated or obscured by the native keyboard).
+        const bar = document.createElement("form");
+        bar.id = "ngeSoftKeyboardEditor";
+        bar.style.cssText = "position:fixed;left:max(8px,env(safe-area-inset-left));right:max(8px,env(safe-area-inset-right));bottom:8px;display:none;align-items:center;gap:8px;padding:8px;box-sizing:border-box;z-index:2147483647;color:#fff4d6;background:#102124;border:2px solid #d28538;border-radius:10px;font:16px system-ui;user-select:text";
+        const field = document.createElement(multiline && !secret ? "textarea" : "input");
+        if (field.tagName === "INPUT") field.type = secret ? "password" : "text";
+        else field.rows = 2;
+        field.id = SOFT_KEYBOARD_ID;
+        field.setAttribute("aria-label", /^it\b/i.test(document.documentElement.lang || navigator.language || "") ? "Testo del gioco" : "Game text");
+        field.autocomplete = "off";
+        field.autocapitalize = "off";
+        field.setAttribute("autocorrect", "off");
+        field.spellcheck = false;
+        field.setAttribute("enterkeyhint", multiline && !secret ? "enter" : "done");
+        field.style.cssText = "flex:1;min-width:0;min-height:44px;max-height:88px;box-sizing:border-box;padding:6px 9px;border:1px solid #d28538;border-radius:6px;color:#fff4d6;background:#182e31;font:16px system-ui;user-select:text;-webkit-user-select:text;resize:none";
+        const done = document.createElement("button");
+        done.type = "submit";
+        done.textContent = /^it\b/i.test(document.documentElement.lang || navigator.language || "") ? "Fine" : "Done";
+        done.style.cssText = "min-height:44px;padding:0 12px;border:1px solid #d28538;border-radius:6px;background:#ffca62;color:#211809;font:600 16px system-ui;touch-action:manipulation";
+        bar.append(field, done);
+        const editor = { id, bar, field, last: null, composing: false };
+        const publishEdit = (finish = false) => {
+            if (editor !== nativeEditor || (editor.composing && !finish)) return;
+            let anchor = field.selectionStart;
+            let caret = field.selectionEnd;
+            if (field.selectionDirection === "backward") [anchor, caret] = [caret, anchor];
+            const next = [field.value, anchor, caret];
+            if (!finish && editor.last && next.every((value, i) => value === editor.last[i])) return;
+            editor.last = next;
+            Binds.notify("nativeTextEdit", id, ...next, finish);
+
+        };
+        // Input/selection events come from the browser, including paste,
+        // word selection, caret gestures and IME. Do not replay key codes.
+        field.addEventListener("input", () => publishEdit());
+        field.addEventListener("select", () => publishEdit());
+        field.addEventListener("compositionstart", () => { editor.composing = true; });
+        field.addEventListener("compositionend", () => {
+            editor.composing = false;
+            publishEdit();
+        });
+        field.addEventListener("keydown", event => {
+            if (event.key === "Escape" && !event.isComposing) {
+                event.preventDefault();
+                publishEdit(true);
+            }
+        });
+        bar.addEventListener("submit", event => {
+            event.preventDefault();
+            publishEdit(true);
+        });
+        for (const type of ["mousemove", "wheel", "mousedown", "mouseup", "keydown", "keyup", "keypress"]) {
+            bar.addEventListener(type, event => event.stopPropagation());
+        }
+        // Avoid ever attaching a clear-text secret as an HTML attribute.
+        document.body.appendChild(bar);
+        nativeEditor = editor;
+        setEditorValue(editor, value, start, end);
+        return editor;
+    };
+
+    window.addEventListener("resize", positionEditor, { passive: true });
+    if (window.visualViewport) {
+        window.visualViewport.addEventListener("resize", positionEditor, { passive: true });
+        window.visualViewport.addEventListener("scroll", positionEditor, { passive: true });
+    }
+
     const focusInput = () => {
         if (!requested || !supportsNativeSoftKeyboard()) return false;
-        const field = ensureInput();
+        const field = nativeEditor ? nativeEditor.field : ensureInput();
         try {
+            if (nativeEditor) {
+                nativeEditor.bar.style.display = "flex";
+                positionEditor();
+            }
             field.focus({ preventScroll: true });
-            field.setSelectionRange(field.value.length, field.value.length);
+            if (!nativeEditor) field.setSelectionRange(field.value.length, field.value.length);
             if (navigator.virtualKeyboard && typeof navigator.virtualKeyboard.show === "function") {
                 const result = navigator.virtualKeyboard.show();
                 if (result && typeof result.catch === "function") result.catch(() => {});
@@ -119,7 +232,7 @@ function bindSoftKeyboard(canvas){
             trigger = document.createElement("button");
             trigger.type = "button";
             trigger.textContent = "⌨";
-            trigger.title = /^it\b/i.test(navigator.language || "") ? "Apri tastiera" : "Open keyboard";
+            trigger.title = /^it\b/i.test(document.documentElement.lang || navigator.language || "") ? "Apri tastiera" : "Open keyboard";
             trigger.setAttribute("aria-label", trigger.title);
             trigger.style.cssText = "position:fixed;top:max(8px,env(safe-area-inset-top));right:max(12px,env(safe-area-inset-right));z-index:2147483647;min-width:48px;min-height:44px;background:#1a2534;color:white;border:1px solid #6d8aac;border-radius:8px;font:24px system-ui;touch-action:manipulation";
             for (const event of ["mousedown", "mouseup"]) {
@@ -155,12 +268,34 @@ function bindSoftKeyboard(canvas){
         focusOnTouchEnd = false;
     }, { passive: true });
 
+    Binds.addEventListener("nativeTextEditor", (operation, session, value, start, end, secret, multiline) => {
+        if (operation === "open") {
+            if (!supportsNativeSoftKeyboard()) return;
+            createEditor(session, value, start, end, secret, multiline);
+            requested = true;
+            pendingTap = true;
+            focusOnTouchEnd = touchActive;
+            showTrigger(true);
+        } else if (nativeEditor?.id === session) {
+            if (operation === "sync" && !nativeEditor.composing) {
+                setEditorValue(nativeEditor, value, start, end);
+            } else if (operation === "close") {
+                removeEditor();
+                requested = false;
+                pendingTap = false;
+                focusOnTouchEnd = false;
+                showTrigger(false);
+            }
+        }
+    });
+
     Binds.addEventListener("showSoftKeyboard", show => {
         requested = Boolean(show);
         if (!requested) {
             pendingTap = false;
             focusOnTouchEnd = false;
             showTrigger(false);
+            removeEditor();
             if (input && document.activeElement === input) input.blur();
             if (navigator.virtualKeyboard && typeof navigator.virtualKeyboard.hide === "function") {
                 const result = navigator.virtualKeyboard.hide();

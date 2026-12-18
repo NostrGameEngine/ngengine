@@ -54,6 +54,8 @@ import java.nio.ByteBuffer;
 import java.util.logging.Logger;
 
 import org.ngengine.web.WebBinds;
+import org.ngengine.gui.ime.ImeCompositionEvent;
+import org.ngengine.gui.ime.JmeSoftKeyboardImeComposer;
 import org.ngengine.web.WebPlatformInfo;
 import org.ngengine.web.WebBindsAsync;
 import org.ngengine.web.json.TeaJSONParser;
@@ -61,6 +63,8 @@ import org.ngengine.web.json.TeaJSONParser;
 public class WebSystem extends JmeSystemDelegate {
     protected final static Logger logger = Logger.getLogger(WebSystem.class.getName());
     private int softKeyboardRequest;
+    private int nativeEditSession;
+    private WebBinds.NativeTextEdit nativeEditListener;
 
     public WebSystem() {
         super();    
@@ -108,6 +112,41 @@ public class WebSystem extends JmeSystemDelegate {
     @Override
     public void initialize(AppSettings settings) {
         logger.info("Initialize jme web");
+        if (nativeEditListener == null) {
+            nativeEditListener = (session, value, start, end, done) -> onNativeTextEdit(session, value, start, end, done);
+            WebBinds.addNativeTextEditListener(nativeEditListener);
+            JmeSoftKeyboardImeComposer.setNativeEditor(this::openNativeTextEditor);
+        }
+    }
+
+    private org.ngengine.gui.ime.JmeSoftKeyboardImeComposer.EditListener activeNativeEdit;
+    private ImeCompositionEvent activeNativeComposition;
+
+    private Runnable openNativeTextEditor(ImeCompositionEvent event, JmeSoftKeyboardImeComposer.EditListener listener) {
+        int session = ++nativeEditSession;
+        activeNativeComposition = event;
+        activeNativeEdit = listener;
+        sendNativeEdit("open", session, event);
+        return () -> {
+            if (session != nativeEditSession) return;
+            activeNativeEdit = null;
+            activeNativeComposition = null;
+            WebBinds.nativeTextEditor("close", session, "", 0, 0, false, false);
+        };
+    }
+
+    private void onNativeTextEdit(int session, String text, int start, int end, boolean done) {
+        if (session != nativeEditSession || activeNativeEdit == null || text == null) return;
+        ImeCompositionEvent event = activeNativeComposition;
+        if (activeNativeEdit.edit(text, start, end, done) && activeNativeComposition == event
+                && (!event.getText().equals(text) || event.getCursorStart() != start || event.getCursorEnd() != end)) {
+            sendNativeEdit("sync", session, event);
+        }
+    }
+
+    private static void sendNativeEdit(String operation, int session, ImeCompositionEvent event) {
+        WebBinds.nativeTextEditor(operation, session, event.getText(), event.getCursorStart(), event.getCursorEnd(),
+                event.isSecret(), event.isMultiline());
     }
 
     @Override

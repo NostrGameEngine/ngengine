@@ -147,6 +147,20 @@ public class WebBinds implements JSObject {
     public static native void showSoftKeyboardAsync(boolean show, JSConsumer<JSBoolean> resolve,
             JSConsumer<JSString> reject);
 
+    @JSFunctor
+    public interface NativeTextEdit extends JSObject {
+        void edit(int session, String value, int start, int end, boolean done);
+    }
+
+    @JSTopLevel
+    @JSModule("./org/ngengine/web/WebBinds.js")
+    public static native void addNativeTextEditListener(NativeTextEdit listener);
+
+    @JSTopLevel
+    @JSModule("./org/ngengine/web/WebBinds.js")
+    public static native void nativeTextEditor(String operation, int session, String value, int start, int end,
+            boolean secret, boolean multiline);
+
     @JSTopLevel
     @JSModule("./org/ngengine/web/WebBinds.js")
     public static native void refreshGamepads();

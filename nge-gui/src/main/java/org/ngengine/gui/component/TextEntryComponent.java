@@ -97,6 +97,11 @@ public class TextEntryComponent extends AbstractGuiComponent implements FocusTar
     private Geometry cursor;
     private Function<String, String> outputTransform = s -> s;
     private Function<Character, Character> inputTransform = c -> c;
+    private boolean secret;
+
+    public void setSecret(boolean secret) {
+        this.secret = secret;
+    }
     private Runnable closeKeyboard = null;
 
     public TextEntryComponent(BitmapFont font) {
@@ -974,6 +979,7 @@ public class TextEntryComponent extends AbstractGuiComponent implements FocusTar
             closeKeyboard.run();
         }
         ImeCompositionEvent event = new ImeCompositionEvent(getText(), !singleLine);
+        event.setSecret(secret);
         event.setSelection(cursorStart, cursorEnd);
         NGEGui.get(getNode()).openKeyboard((ev) -> {
             setText(ev.getText());

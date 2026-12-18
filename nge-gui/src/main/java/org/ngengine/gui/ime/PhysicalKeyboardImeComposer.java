@@ -263,6 +263,39 @@ public class PhysicalKeyboardImeComposer implements ImeComposer, RawInputListene
         listener.accept(currentEvent);
     }
 
+    /** Apply a native browser edit without replaying key codes or losing its selection. */
+    protected final boolean replaceComposition(ImeCompositionEvent event, String text, int start, int end) {
+        if (event != currentEvent) return false;
+        String old = event.getText();
+        int prefix = 0;
+        while (prefix < old.length() && prefix < text.length() && old.charAt(prefix) == text.charAt(prefix)) prefix++;
+        int fromEnd = 0;
+        while (fromEnd < old.length() - prefix && fromEnd < text.length() - prefix
+                && old.charAt(old.length() - 1 - fromEnd) == text.charAt(text.length() - 1 - fromEnd)) fromEnd++;
+        int removedBeforeStart = 0;
+        int removedBeforeEnd = 0;
+        StringBuilder filtered = new StringBuilder(text.substring(0, prefix));
+        for (int i = prefix; i < text.length() - fromEnd; i++) {
+            char c = text.charAt(i);
+            Character out = c == '\n' && event.isMultiline() ? Character.valueOf(c)
+                    : isPrintableChar(c) && inputTransform != null ? inputTransform.apply(c)
+                    : isPrintableChar(c) ? Character.valueOf(c) : null;
+            if (out != null) {
+                filtered.append(out);
+            } else {
+                if (i < start) removedBeforeStart++;
+                if (i < end) removedBeforeEnd++;
+            }
+        }
+        filtered.append(text, text.length() - fromEnd, text.length());
+        event.setText(filtered.toString());
+        event.setSelection(start - removedBeforeStart, end - removedBeforeEnd);
+        resetPreferredCaretX();
+        selectionAnchor = null;
+        update();
+        return true;
+    }
+
     @Override
     public void open(GuiContext ctx, Consumer<ImeCompositionEvent> listener, ImeCompositionEvent event,
             Function<Character, Character> inputFilter, Function<String, Float> getLineWidth) {

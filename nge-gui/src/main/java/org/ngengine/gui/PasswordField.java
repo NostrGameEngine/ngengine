@@ -65,6 +65,7 @@ public class PasswordField extends TextField {
 
     public PasswordField(String text, ElementId elementId) {
         super(text, elementId);
+        setSecret(true);
         setOutputCharacter('*');
         applyStyles(PasswordField.class);
     }

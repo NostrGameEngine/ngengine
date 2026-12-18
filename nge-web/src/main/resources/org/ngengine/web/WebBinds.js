@@ -274,6 +274,15 @@ export const showSoftKeyboardAsync = (show, res, rej) => {
         .then(value => res(Boolean(value)), error => rej(String(error)));
 }
 
+export const addNativeTextEditListener = listener => {
+    Binds.addEventListener("nativeTextEdit", listener);
+}
+
+export const nativeTextEditor = (operation, session, value, start, end, secret, multiline) => {
+    // notify, rather than request/response logging: these arguments may hold credentials.
+    Binds.notify("nativeTextEditor", operation, session, value, start, end, secret, multiline);
+}
+
 export const refreshGamepads = () => {
     Binds.fireEvent("pollGamepads");
 }

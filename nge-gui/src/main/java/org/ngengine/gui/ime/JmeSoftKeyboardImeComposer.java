@@ -59,6 +59,22 @@ public class JmeSoftKeyboardImeComposer extends PhysicalKeyboardImeComposer {
 
     private static final Logger log = Logger.getLogger(JmeSoftKeyboardImeComposer.class.getName());
     private boolean softKeyboardVisible;
+    private Runnable closeNativeEditor;
+    private static volatile NativeEditor nativeEditor;
+
+    @FunctionalInterface
+    public interface NativeEditor {
+        Runnable open(ImeCompositionEvent event, EditListener listener);
+    }
+
+    @FunctionalInterface
+    public interface EditListener {
+        boolean edit(String text, int start, int end, boolean done);
+    }
+
+    public static void setNativeEditor(NativeEditor editor) {
+        nativeEditor = editor;
+    }
 
     public JmeSoftKeyboardImeComposer(InputManager inputManager) {
         super(inputManager);
@@ -68,8 +84,17 @@ public class JmeSoftKeyboardImeComposer extends PhysicalKeyboardImeComposer {
     public void open(GuiContext ctx, Consumer<ImeCompositionEvent> listener, ImeCompositionEvent event,
             Function<Character, Character> inputFilter, Function<String, Float> getLineWidth) {
         super.open(ctx, listener, event, inputFilter, getLineWidth);
-        if (ctx.getInputDevice() instanceof Joystick
-                || (JmeSystem.getPlatform() == Platform.Web && JmeSystem.isMobileDevice())) {
+        boolean webMobile = JmeSystem.getPlatform() == Platform.Web && JmeSystem.isMobileDevice();
+        NativeEditor editor = nativeEditor;
+        if (editor != null && webMobile) {
+            closeNativeEditor = editor.open(event, (text, start, end, done) -> {
+                if (!replaceComposition(event, text, start, end)) return false;
+                if (done) close();
+                return true;
+            });
+            return;
+        }
+        if (ctx.getInputDevice() instanceof Joystick || webMobile) {
             setSoftKeyboardVisible(true);
             softKeyboardVisible = true;
         }
@@ -79,6 +104,9 @@ public class JmeSoftKeyboardImeComposer extends PhysicalKeyboardImeComposer {
     public void close() {
         boolean wasOpen = isOpen();
         super.close();
+        Runnable nativeClose = closeNativeEditor;
+        closeNativeEditor = null;
+        if (nativeClose != null) nativeClose.run();
         if (wasOpen && softKeyboardVisible) {
             setSoftKeyboardVisible(false);
             softKeyboardVisible = false;

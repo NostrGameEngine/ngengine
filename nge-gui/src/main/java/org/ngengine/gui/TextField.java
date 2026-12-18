@@ -105,6 +105,10 @@ public class TextField extends Panel implements FocusListener {
 
 
 
+    protected final void setSecret(boolean secret) {
+        text.setSecret(secret);
+    }
+
     public void setOutputTransform(Function<String, String> transform) {
         text.setOutputTransform(transform);
     }
