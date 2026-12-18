@@ -445,6 +445,11 @@ public class NWindowManagerComponent extends AbstractComponent implements LogicF
         getManager(null).setBackground(texture);
     }
 
+    /** Center-crops the background to cover the viewport at its original aspect ratio. */
+    public void setCoverBackground(Texture texture) {
+        getManager(null).setCoverBackground(texture);
+    }
+
     public void clearBackground() {
         getManager(null).clearBackground();
     }

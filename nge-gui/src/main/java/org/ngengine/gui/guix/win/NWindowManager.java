@@ -97,6 +97,7 @@ public class NWindowManager {
     private final ArrayList<NWindow<?>> windows = new ArrayList<>();
     private final ArrayList<NToast> toastsStack = new ArrayList<>();
     private Geometry background;
+    private float backgroundAspect;
     private Container containerToast;
     private float oldWidth, oldHeight;
     private NavigatorInputHandler inputHandler;
@@ -336,13 +337,28 @@ public class NWindowManager {
      * to the current logical GUI size and follows later logical resizes.
      */
     public void setBackground(Texture texture) {
+        setBackground(texture, false);
+    }
+
+    /** Fills the viewport without stretching, cropping equally at opposite edges. */
+    public void setCoverBackground(Texture texture) {
+        setBackground(texture, true);
+    }
+
+    private void setBackground(Texture texture, boolean cover) {
         checkThread();
         if (texture == null) {
             throw new IllegalArgumentException("Background texture cannot be null");
         }
+        if (cover && (texture.getImage() == null || texture.getImage().getWidth() <= 0
+                || texture.getImage().getHeight() <= 0)) {
+            throw new IllegalArgumentException("Cover background requires a sized image");
+        }
         clearBackground();
 
+        backgroundAspect = cover ? (float) texture.getImage().getWidth() / texture.getImage().getHeight() : 0f;
         background = new Geometry("NGE GUI Background", new Quad(getLogicalWidth(), getLogicalHeight()));
+        updateBackgroundSize();
         background.setMaterial(NGEGui.createMaterial(texture, false).getMaterial());
         background.getMaterial().getAdditionalRenderState().setBlendMode(BlendMode.Alpha);
         LayerComparator.resetLayer(background, BACKGROUND_LAYER);
@@ -371,6 +387,17 @@ public class NWindowManager {
         Quad quad = (Quad) background.getMesh();
         float width = getLogicalWidth();
         float height = getLogicalHeight();
+        if (backgroundAspect > 0f) {
+            float viewportWidth = width;
+            float viewportHeight = height;
+            if (width < height * backgroundAspect) {
+                width = height * backgroundAspect;
+            } else {
+                height = width / backgroundAspect;
+            }
+            background.setLocalTranslation((viewportWidth - width) * .5f, (viewportHeight - height) * .5f,
+                    background.getLocalTranslation().z);
+        }
         if (quad.getWidth() != width || quad.getHeight() != height) {
             quad.updateGeometry(width, height);
             quad.clearCollisionData();
@@ -668,8 +695,21 @@ public class NWindowManager {
     }
 
     private float getToastHeight(NToast toast) {
-        int lines = Math.max(1, toast.getMessage().split("\\R", -1).length);
+        int lines = countToastLines(toast.getMessage());
         return Math.max(NGEStyle.vmin(9.6f), NGEStyle.vmin(5.4f) * lines);
+    }
+
+    // Keep trailing empty lines and count CRLF once without invoking a regex on the web.
+    static int countToastLines(String text) {
+        int lines = 1;
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c == '\n' && i > 0 && text.charAt(i - 1) == '\r') continue;
+            if ((c >= '\n' && c <= '\r') || c == '\u0085' || c == '\u2028' || c == '\u2029') {
+                lines++;
+            }
+        }
+        return lines;
     }
 
     public void closeAllToasts() {

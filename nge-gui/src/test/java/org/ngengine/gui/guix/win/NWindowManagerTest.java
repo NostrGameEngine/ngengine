@@ -41,9 +41,11 @@ import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.RegisterExtension;
 import org.ngengine.ViewPortManager;
 import org.ngengine.components.ComponentManager;
 import org.ngengine.gui.GuiContext;
+import org.ngengine.gui.GuiStyleScope;
 import org.ngengine.gui.LayerComparator;
 import org.ngengine.gui.NGEGui;
 import org.ngengine.gui.NGEStyle;
@@ -65,6 +67,16 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class NWindowManagerTest {
+
+    @RegisterExtension
+    final GuiStyleScope styleScope = new GuiStyleScope();
+
+    @Test
+    public void toastHeightIncludesTrailingLinesAndTreatsCrLfAsOneBreak() {
+        assertEquals(1, NWindowManager.countToastLines(""));
+        assertEquals(3, NWindowManager.countToastLines("First\r\nSecond\n"));
+        assertEquals(7, NWindowManager.countToastLines("\r\u000B\f\u0085\u2028\u2029"));
+    }
 
     @Test
     public void unregisterClosesGuiContextExplicitly() {
@@ -248,6 +260,27 @@ public class NWindowManagerTest {
         manager.clearBackground();
         assertNull(background.getParent());
         assertNull(manager.getBackground());
+    }
+
+    @Test
+    public void coverBackgroundReCentersEvenWhenTheQuadSizeDoesNotChange() {
+        TestWindowManager manager = newManager("gui-cover");
+        Camera camera = manager.getViewPort().getCamera();
+        manager.setCoverBackground(new Texture2D(16, 9, Image.Format.RGBA8));
+        Geometry bg = manager.getBackground();
+        Quad quad = (Quad) bg.getMesh();
+        assertEquals(600f * 16 / 9, quad.getWidth(), .001f);
+        assertEquals(600f, quad.getHeight(), .001f);
+        assertEquals((800 - quad.getWidth()) / 2, bg.getLocalTranslation().x, .001f);
+        camera.resize(300, 600, true);
+        manager.update(0f);
+        assertEquals((300 - quad.getWidth()) / 2, bg.getLocalTranslation().x, .001f);
+        camera.resize(1280, 500, true);
+        manager.update(0f);
+        assertEquals(1280f, quad.getWidth(), .001f);
+        assertEquals(720f, quad.getHeight(), .001f);
+        assertEquals(0f, bg.getLocalTranslation().x, .001f);
+        assertEquals(-110f, bg.getLocalTranslation().y, .001f);
     }
 
     @Test
