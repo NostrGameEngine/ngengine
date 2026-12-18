@@ -164,6 +164,7 @@ public class Slider extends Panel implements FocusListener {
 
         increment.addFocusListener(scrollListener);
         decrement.addFocusListener(scrollListener);
+        range.getControl(GuiControl.class).setFocusable(FocusTarget.FOCUS_POINTER);
         range.addFocusListener(scrollListener);
         range.addFocusListener(dragListener);
         thumb.addFocusListener(scrollListener);
@@ -227,43 +228,36 @@ public class Slider extends Panel implements FocusListener {
      */
     public double getValueForLocation( Vector3f loc ) {
 
-        Vector3f relative = loc.subtract(range.getLocalTranslation());
+        return valueAt(loc, 0);
+    }
 
-        // Components always grow down from their location
-        // so we'll invert y
-        relative.y *= -1;
-                
-        Vector3f axisDir = axis.getDirection();
-        double projection = relative.dot(axisDir);
-        if( projection < 0 ) {
-            if( axis == Axis.Y ) {
-                return model.getMaximum();
-            } else {
-                return model.getMinimum();
-            }
-        }
-        
-        Vector3f rangeSize = range.getSize().clone();
-         
-        double rangeLength = rangeSize.dot(axisDir);
-        projection = Math.min(projection, rangeLength);
-        double part = projection / rangeLength;       
-        double rangeDelta = model.getMaximum() - model.getMinimum();
-        
-        // For the y-axis, the slider is inverted from the direction
-        // that the component's grow... so our part is backwards
-        if( axis == Axis.Y ) {
-            part = 1 - part;
-        }
- 
-        return model.getMinimum() + rangeDelta * part;        
+    private double valueAt(Vector3f local, double grabOffset) {
+        double travel = trackTravel();
+        if (travel <= 0) return model.getValue();
+        double part = Math.max(0, Math.min(1, (pointerDistance(local) - grabOffset) / travel));
+        if (axis == Axis.Y) part = 1 - part;
+        return model.getMinimum() + (model.getMaximum() - model.getMinimum()) * part;
+    }
+
+    private double trackTravel() {
+        return range.getSize().dot(axis.getDirection()) - thumb.getSize().dot(axis.getDirection());
+    }
+
+    // Measure along the track from the first reachable thumb center.
+    private double pointerDistance(Vector3f local) {
+        Vector3f origin = range.getLocalTranslation();
+        double distance = axis == Axis.Y ? origin.y - local.y : local.x - origin.x;
+        return distance - thumb.getSize().dot(axis.getDirection()) * .5;
+    }
+
+    private Vector3f localPointer(float x, float y) {
+        GuiContext context = NGEGui.get(this);
+        float scale = context != null ? context.getLogicalScale() : 1f;
+        return worldToLocal(new Vector3f(x * scale, y * scale, 0), null);
     }
 
     protected void setValueForPointer(float x, float y) {
-        GuiContext context = NGEGui.get(this);
-        float scale = context != null ? context.getLogicalScale() : 1f;
-        Vector3f local = worldToLocal(new Vector3f(x * scale, y * scale, 0), null);
-        model.setValue(getValueForLocation(local));
+        model.setValue(getValueForLocation(localPointer(x, y)));
     }
 
     @Override
@@ -403,6 +397,7 @@ public class Slider extends Panel implements FocusListener {
 
     private class DragListener implements FocusListener {
         private boolean active;
+        private double grabOffset;
 
         @Override
         public void focusGained(Spatial target) {
@@ -416,20 +411,27 @@ public class Slider extends Panel implements FocusListener {
         @Override
         public void focusAction(Spatial target, boolean pressed) {
             active = pressed;
+            grabOffset = 0;
         }
 
         @Override
         public void focusAction(Spatial target, boolean pressed, float x, float y) {
             active = pressed;
             if (pressed) {
-                setValueForPointer(x, y);
+                grabOffset = 0;
+                if (target == thumb) {
+                    double part = model.getPercent();
+                    grabOffset = pointerDistance(localPointer(x, y)) - trackTravel() * (axis == Axis.Y ? 1 - part : part);
+                } else {
+                    setValueForPointer(x, y);
+                }
             }
         }
 
         @Override
         public void focusDrag(Spatial target, float x, float y) {
             if (active) {
-                setValueForPointer(x, y);
+                model.setValue(valueAt(localPointer(x, y), grabOffset));
             }
         }
 
