@@ -178,21 +178,26 @@ function bindSoftKeyboard(canvas){
     });
 }
 
-function bindGamepads(){
+function bindGamepads(launchGamepad){
     const previous = new Map();
     let active = false;
     let pollSequence = 0;
+    let suppressLaunchButton = launchGamepad != null;
 
-    const snapshot = (gamepad, seenSequence) => ({
+    // The launcher receives A immediately. If it is still held when the
+    // runtime starts, the same press must not also skip the opening scene.
+    const buttonState = (button, masked) => masked ? { value: 0, pressed: false } : button;
+
+    const snapshot = (gamepad, seenSequence, maskA) => ({
         id: String(gamepad.id || `Gamepad ${gamepad.index}`),
         mapping: String(gamepad.mapping || ""),
         axes: Array.from(gamepad.axes || [], value => Number(value) || 0),
-        buttons: Array.from(gamepad.buttons || [], button => Number(button && button.value) || 0),
-        pressed: Array.from(gamepad.buttons || [], button => Boolean(button && button.pressed)),
+        buttons: Array.from(gamepad.buttons || [], (button, i) => Number(buttonState(button, maskA && i === 0)?.value) || 0),
+        pressed: Array.from(gamepad.buttons || [], (button, i) => Boolean(buttonState(button, maskA && i === 0)?.pressed)),
         seenSequence
     });
 
-    const changed = (before, gamepad) => {
+    const changed = (before, gamepad, maskA) => {
         const axes = gamepad.axes || [];
         const buttons = gamepad.buttons || [];
         if (!before || before.id !== String(gamepad.id || `Gamepad ${gamepad.index}`)
@@ -203,7 +208,7 @@ function bindGamepads(){
             if (Math.abs((Number(axes[i]) || 0) - before.axes[i]) > 0.0001) return true;
         }
         for (let i = 0; i < buttons.length; i++) {
-            const button = buttons[i];
+            const button = buttonState(buttons[i], maskA && i === 0);
             if (Math.abs((Number(button && button.value) || 0) - before.buttons[i]) > 0.0001
                     || Boolean(button && button.pressed) !== before.pressed[i]) return true;
         }
@@ -214,6 +219,13 @@ function bindGamepads(){
         if (!active || typeof navigator.getGamepads !== "function") return;
         const gamepads = navigator.getGamepads() || [];
         const sequence = ++pollSequence;
+        if (suppressLaunchButton) {
+            const pad = gamepads[launchGamepad.index];
+            const a = pad?.buttons?.[0];
+            if (!pad?.connected || pad.id !== launchGamepad.id || !(a?.pressed || a?.value > .5)) {
+                suppressLaunchButton = false;
+            }
+        }
         for (const gamepad of gamepads) {
             if (!gamepad || !gamepad.connected) continue;
             const index = Number(gamepad.index);
@@ -228,8 +240,9 @@ function bindGamepads(){
                     buttonCount: (gamepad.buttons || []).length
                 });
             }
-            if (force || changed(prior, gamepad)) {
-                const next = snapshot(gamepad, sequence);
+            const maskA = suppressLaunchButton && index === launchGamepad.index;
+            if (force || changed(prior, gamepad, maskA)) {
+                const next = snapshot(gamepad, sequence, maskA);
                 Binds.fireEvent("gamepadstate", {
                     type: "gamepadstate",
                     index,
@@ -281,7 +294,7 @@ function bindGamepads(){
     });
 }
 
-function bind(canvas, renderTarget){
+function bind(canvas, renderTarget, launchGamepad){
 
     let reloadRequested = false;
     Binds.addEventListener("reloadPage", () => {
@@ -326,7 +339,7 @@ function bind(canvas, renderTarget){
     });
 
     bindSoftKeyboard(canvas);
-    bindGamepads();
+    bindGamepads(launchGamepad);
 }
 
 // A browser may refuse orientation locks outside fullscreen. Rotate the game

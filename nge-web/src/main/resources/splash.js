@@ -310,16 +310,41 @@ async function main(){
     }
 
     const button = splashEl.querySelector("button#play");
-    button.addEventListener("click", (e) => {
+    let launchGamepad = null;
+    button.addEventListener("click", () => {
         ready(splashEl);
-        // Override both aliases for this launch only; leave the app configuration unchanged.
-        const launchConfig = workerToggle ? {
-            ...config,
-            enableWebWorker: workerToggle.checked,
-            enable_web_worker: workerToggle.checked
-        } : config;
-        launchWebApp(splashEl, launchConfig);
+        // An explicit main-thread requirement takes precedence over the worker toggle.
+        const launchConfig = splashEl.hasAttribute?.("data-nge-main-thread")
+            ? { ...config, enableWebWorker: false, enable_web_worker: false }
+            : workerToggle ? { ...config, enableWebWorker: workerToggle.checked, enable_web_worker: workerToggle.checked }
+            : config;
+        launchWebApp(splashEl, launchGamepad ? { ...launchConfig, launchGamepad } : launchConfig);
     }, { once: true });
+    if (typeof navigator.getGamepads === "function") {
+        const previous = new Map();
+        const poll = () => {
+            if (!button.isConnected) return;
+            let gamepads;
+            try { gamepads = navigator.getGamepads() || []; } catch { return; }
+            const current = new Map();
+            for (const pad of gamepads) {
+                if (!pad?.connected || pad.mapping !== "standard" || !pad.buttons?.length) continue;
+                const pressed = pad.buttons[0].pressed || pad.buttons[0].value > .5;
+                const prior = previous.get(pad.index);
+                current.set(pad.index, { id: pad.id, pressed });
+                if (pressed && !(prior?.id === pad.id && prior.pressed) && !button.disabled) {
+                    launchGamepad = { index: pad.index, id: pad.id };
+                    button.click();
+                    return;
+                }
+            }
+            previous.clear();
+            for (const [index, pad] of current) previous.set(index, pad);
+            button.toggleAttribute("data-gamepad", current.size > 0);
+            requestAnimationFrame(poll);
+        };
+        requestAnimationFrame(poll);
+    }
 
     updateProgress(splashEl, "", null, null, null, null, "Starting...", null);
 

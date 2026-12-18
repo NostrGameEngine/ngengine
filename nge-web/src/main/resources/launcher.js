@@ -43,12 +43,12 @@ function renderLoadingAnimation(){
 }
 
 
-function bind(canvas, renderTarget){
+function bind(canvas, renderTarget, launchGamepad){
     AudioRenderer.bind();
     ImageLoader.bind();
     Nip07Proxy.bind();
     WebRTCProxy.bind();
-    WindowHooks.bind(canvas, renderTarget);
+    WindowHooks.bind(canvas, renderTarget, launchGamepad);
     WindowHooks.bindListeners(canvas, renderTarget);  
     ClipboardProxy.bind();  
     Binds.addEventListener("ping",()=>{
@@ -252,7 +252,7 @@ export default async function launch(config){
     buildLabel = config.webBuild ? `Build ${config.webBuild} · ${config.webRuntime} · ${execution}` : execution;
 
     // Bind client actions
-    bind(canvas, renderTarget);
+    bind(canvas, renderTarget, config.launchGamepad);
 
 
     // Start anim loop trigger

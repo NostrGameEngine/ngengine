@@ -5,13 +5,14 @@ import vm from 'node:vm';
 
 const source = readFileSync(new URL('../../main/resources/splash.js', import.meta.url), 'utf8');
 
-async function launcher(config, capacitor, hasToggle = true, serviceWorker) {
+async function launcher(config, capacitor, hasToggle = true, serviceWorker, forceMainThread = false) {
     const toggle = { checked: false, disabled: true };
     let play;
     let launched;
     const preload = [];
     const button = { addEventListener: (event, callback) => { play = callback; } };
-    const splash = { querySelector: selector => selector === '#useWebWorker'
+    const splash = { hasAttribute: name => forceMainThread && name === 'data-nge-main-thread',
+        querySelector: selector => selector === '#useWebWorker'
         ? (hasToggle ? toggle : null) : button };
     const context = vm.createContext({
         console,
@@ -103,6 +104,14 @@ test('Play applies both override aliases without changing the original configura
 test('custom launch pages without a toggle retain their existing configuration', async () => {
     const config = { enable_web_worker: false };
     assert.equal((await launcher(config, undefined, false)).play(), config);
+});
+
+test('a main-thread requirement overrides either worker setting', async () => {
+    const config = Object.freeze({ enableWebWorker: true, enable_web_worker: true });
+    const effective = (await launcher(config, undefined, false, undefined, true)).play();
+    assert.equal(effective.enableWebWorker, false);
+    assert.equal(effective.enable_web_worker, false);
+    assert.equal(config.enableWebWorker, true);
 });
 
 test('loose exports with auto-skip launch without waiting for a worker or a click', async () => {
