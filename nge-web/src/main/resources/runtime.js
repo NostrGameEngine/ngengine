@@ -36,7 +36,7 @@ async function loadWasmGCRuntime(config) {
         if (typeof DecompressionStream !== "function") {
             throw new Error("This browser cannot decompress the gzip WebAssembly module");
         }
-        const response = await fetch("./webapp.wasm.gz");
+        const response = await (globalThis.ngeFetch || fetch)("./webapp.wasm.gz");
         if (!response.ok || !response.body) {
             throw new Error(`Could not download the gzip WebAssembly module: ${response.status}`);
         }

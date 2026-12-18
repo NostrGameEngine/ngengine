@@ -78,12 +78,12 @@ function updateProgress(
             progress = doneBytes / totalBytes;
         } else if (done != null && total != null && total > 0) {
             progress = done / total;
-        } 
+        }
         progressBar.value = progress * 100;
         progressBar.max = 100;
     }
-                
-    if(button && buttonLabel) { 
+
+    if(button && buttonLabel) {
         button.textContent = buttonLabel;
         button.disabled = false;
     } else {
@@ -105,18 +105,46 @@ async function loadConfig(){
         console.warn("Failed to load config", e);
         return {};
     });
-    if (config.bundle && !("serviceWorker" in navigator)) {
-        alert("This application requires a browser with Service Worker support.");
-        throw new Error("Service workers required");
-    }
     return config;
 }
 
+function reportProgress(splashEl, data) {
+    if (data.type === "preload-progress") {
+        const canSkip = data.canSkip;
+        const status = data.status || "Loading...";
+        updateProgress(
+            splashEl,
+            data.last || "",
+            data.done,
+            data.total,
+            data.doneBytes,
+            data.totalBytes,
+            status,
+            canSkip ? "Skip and Play" : null
+        );
 
-// start the  launcher
-async function startPreloader(splashEl, autoSkip = false){
-    if ('serviceWorker' in navigator) {
-        const baseURL = new URL('./', window.location.href);
+        if (data.complete === true || (data.complete === undefined
+                && canSkip && data.done >= data.total)) {
+            ready(splashEl);
+        }
+    }
+}
+
+async function withDeadline(operation) {
+    let timer;
+    try {
+        return await Promise.race([operation, new Promise((_, reject) => {
+            timer = setTimeout(() => reject(new Error("Service worker timed out")), 10000);
+        })]);
+    } finally { clearTimeout(timer); }
+}
+
+async function startPreloader(splashEl, autoSkip = false, config = {}) {
+    const baseURL = new URL('./', window.location.href);
+    let abandoned = false;
+    try {
+        const service = navigator.serviceWorker;
+        if (!service) throw new Error("Service workers are unavailable");
         const serviceWorkerPath = new URL('sw.js', baseURL).pathname;
         const serviceWorkerScope = baseURL.pathname;
         let preloadController = null;
@@ -140,7 +168,8 @@ async function startPreloader(splashEl, autoSkip = false){
         });
 
         const requestPreload = () => {
-            const controller = navigator.serviceWorker.controller;
+            if (abandoned) return false;
+            const controller = service.controller;
             if (!controller) return false;
             if (preloadController === controller) return true;
             if (preloadController) {
@@ -156,120 +185,100 @@ async function startPreloader(splashEl, autoSkip = false){
             return true;
         };
 
-        navigator.serviceWorker.addEventListener("message", (event) => {
+        service.addEventListener("message", (event) => {
             if (
                 !event.source ||
                 !(event.source instanceof ServiceWorker) ||
                 event.origin !== location.origin ||
                 (preloadController && event.source !== preloadController)
             ) return;
-            
 
-            if (event.data.type === "preload-progress") {
-                const canSkip = event.data.canSkip;
-                const status = event.data.status || "Loading...";
-                updateProgress(
-                    splashEl,
-                    event.data.last || "",
-                    event.data.done,
-                    event.data.total,
-                    event.data.doneBytes,
-                    event.data.totalBytes,
-                    status,
-                    canSkip ? "Skip and Play" : null
-                );
-                
-                if (event.data.complete === true || (event.data.complete === undefined
-                        && canSkip && event.data.done >= event.data.total)) {
-                    ready(splashEl);
-                }
-            }
+
+            if (!abandoned) reportProgress(splashEl, event.data);
         });
 
-     
-        navigator.serviceWorker.addEventListener('controllerchange', () => {
+
+        service.addEventListener('controllerchange', () => {
             console.log('New service worker controller available');
             requestPreload();
         });
 
-        try {
-            const registration = await navigator.serviceWorker.register(serviceWorkerPath, {
-                scope: serviceWorkerScope,
-                updateViaCache: "none"
+        const registration = await withDeadline(service.register(serviceWorkerPath, {
+            scope: serviceWorkerScope,
+            updateViaCache: "none"
+        }));
+        // A fresh worker is already installing the requested script. Only check again
+        // when reusing an existing registration.
+        if (!registration.installing && !registration.waiting) {
+            await withDeadline(registration.update()).catch(error => {
+                console.warn("Service worker update check failed", error);
             });
-            // A fresh worker is already installing the requested script. Only check again
-            // when reusing an existing registration.
-            if (!registration.installing && !registration.waiting) {
-                await registration.update().catch(error => {
-                    console.warn("Service worker update check failed", error);
-                });
-            }
-            const installing = registration.installing || registration.waiting;
-            await waitForActivation(installing);
-            // ready never rejects, even when the script failed to install.
-            if (!registration.active && installing?.state === "redundant") {
-                throw new Error("The service worker failed to install");
-            }
-            let activationTimer;
-            try {
-                await Promise.race([navigator.serviceWorker.ready, new Promise((_, reject) => {
-                    activationTimer = setTimeout(() => reject(new Error("Service worker activation timed out")), 15000);
-                })]);
-            } finally {
-                clearTimeout(activationTimer);
-            }
-            if (!requestPreload()) {
-                const reloadKey = "nge-service-worker-reload";
-                if (!sessionStorage.getItem(reloadKey)) {
-                    sessionStorage.setItem(reloadKey, "1");
-                    console.log("No active service worker controller - reloading once");
-                    window.location.reload();
-                    return false;
-                }
-                throw new Error("Service worker is active but does not control this page");
-            }
-            sessionStorage.removeItem("nge-service-worker-reload");
-        } catch(e) {
-            console.error("Service worker registration failed", e);
-            const title = splashEl.querySelector("h2");
-            const detail = splashEl.querySelector(".lastIndexed");
-            if (title) title.textContent = "Could not start the asset service worker";
-            if (detail) detail.textContent = (e.message || String(e))
-                + " Use localhost or HTTPS with a certificate trusted by this browser.";
-            const retry = splashEl.querySelector("button#play");
-            if (retry) {
-                const replacement = retry.cloneNode(false);
-                replacement.textContent = "Retry";
-                replacement.disabled = false;
-                replacement.addEventListener("click", () => window.location.reload());
-                retry.replaceWith(replacement);
-            }
-            return false;
         }
-
+        const installing = registration.installing || registration.waiting;
+        await waitForActivation(installing);
+        // ready never rejects, even when the script failed to install.
+        if (!registration.active && installing?.state === "redundant") {
+            throw new Error("The service worker failed to install");
+        }
+        await withDeadline(service.ready);
+        if (!requestPreload()) throw new Error("This page is not controlled by the asset service worker");
         return true;
-    } else {
-        console.warn("Service workers are not supported.");
-        ready(splashEl);
-        return false;
+    } catch (error) {
+        abandoned = true;
+        console.warn("Service worker unavailable, using direct resource access", error);
     }
 
-    
+    if (!config.bundle) {
+        await ready(splashEl);
+        return true;
+    }
+
+    try {
+        // The fetch hook is local to this realm. Keep the game and the resolver
+        // together even if the user previously enabled the separate game worker.
+        config.enableWebWorker = config.enable_web_worker = false;
+        const toggle = splashEl.querySelector("#useWebWorker");
+        if (toggle) {
+            toggle.checked = false;
+            toggle.disabled = true;
+        }
+        await import("./zip-core.js");
+        await import("./asset-resolver.js");
+        const preload = await globalThis.installNgeAssetFetch(
+            baseURL.href, CONFIG_PATH, data => reportProgress(splashEl, data), globalThis.ngeAssetTransport);
+        if (!autoSkip) await preload();
+        return true;
+    } catch (error) {
+        console.error("Could not open game resources", error);
+        updateProgress(splashEl, error.message || String(error), null, null, null, null,
+            "Could not load game resources. Reload to retry.", null);
+        return false;
+    }
 }
 
 // launch the web app
 async function launchWebApp(splashEl,config){
+    // Only opt-in controls can override app settings. An empty value keeps the saved preference.
+    const overrides = { ...config.appSettingsOverrides };
+    for (const field of splashEl.querySelectorAll("[data-nge-setting]")) {
+        const key = field.dataset.ngeSetting;
+        if (!key || field.disabled || (field.type === "radio" && !field.checked)) continue;
+        if (field.type === "checkbox") overrides[key] = field.checked;
+        else if (field.type === "number") {
+            if (Number.isFinite(field.valueAsNumber)) overrides[key] = field.valueAsNumber;
+        } else if (field.value !== "") overrides[key] = field.value;
+    }
     splashEl.remove();
     try {
         const module = await import("./launcher.js");
-        await module.default(config);
+        await module.default({ ...config, appSettingsOverrides: overrides });
     } catch(e) {
         console.error("Failed to launch application", e);
         alert("Failed to launch application: " + e);
     }
 }
 
- 
+
 async function main(){
     const splashEl = document.querySelector("#ngeSplash");
     if(!splashEl){
@@ -284,10 +293,11 @@ async function main(){
         splashEl.appendChild(label);
     }
     const autoSkip = (config.autoSkipPreload ?? config.auto_skip_preload) === true;
-    if (autoSkip) {
+    const autoStart = (config.autoStart ?? config.auto_start ?? autoSkip) === true;
+    if (autoSkip && autoStart) {
         // A loose export can fetch everything on demand. A ZIP needs a
-        // controlling service worker, but not a cache scan or asset preload.
-        if (!config.bundle || await startPreloader(splashEl, true)) {
+        // resource resolver, but not a cache scan or asset preload.
+        if (!config.bundle || await startPreloader(splashEl, true, config)) {
             await launchWebApp(splashEl, config);
         }
         return;
@@ -295,9 +305,7 @@ async function main(){
 
     const workerToggle = splashEl.querySelector("#useWebWorker");
     if (workerToggle) {
-        const isCapacitor = config.is_capacitor ?? (typeof Capacitor !== "undefined"
-            && Capacitor.getPlatform && Capacitor.getPlatform() !== "web");
-        workerToggle.checked = Boolean(config.enableWebWorker ?? config.enable_web_worker ?? !isCapacitor);
+        workerToggle.checked = Boolean(config.enableWebWorker ?? config.enable_web_worker ?? false);
         workerToggle.disabled = false;
     }
 
@@ -311,12 +319,19 @@ async function main(){
             enable_web_worker: workerToggle.checked
         } : config;
         launchWebApp(splashEl, launchConfig);
-    });
+    }, { once: true });
 
     updateProgress(splashEl, "", null, null, null, null, "Starting...", null);
 
-    await startPreloader(splashEl);
-    
+    // The start gesture and bulk asset preloading are independent. ZIPs
+    // need an active resource resolver before Play can be enabled.
+    if (autoSkip) {
+        if (!config.bundle || await startPreloader(splashEl, true, config)) await ready(splashEl);
+        return;
+    }
+
+    await startPreloader(splashEl, false, config);
+
 }
 
 

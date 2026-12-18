@@ -66,10 +66,19 @@ function bind(canvas, renderTarget){
 }
 
 
-function requestAppFullscreen(canvas){
+function requestAppFullscreen(canvas, explicit = false){
     const target = document.documentElement || canvas;
-    if (!fullscreenRequested || document.fullscreenElement === target) return;
+    if (!explicit && !fullscreenRequested) return;
+    if (document.fullscreenElement === target) {
+        if (explicit) document.exitFullscreen().catch(() => {});
+        return;
+    }
     if (!document.fullscreenEnabled || typeof target.requestFullscreen !== "function") {
+        if (explicit && /iPhone|iPod/.test(navigator.userAgent) && !navigator.standalone) {
+            window.alert(navigator.language?.startsWith("it")
+                ? "Per giocare senza barre, in Safari scegli Condividi → Aggiungi alla schermata Home, poi apri il gioco dalla nuova icona."
+                : "To play without browser bars in Safari, choose Share → Add to Home Screen, then launch the game from its icon.");
+        }
         if (!fullscreenWarningIssued) {
             fullscreenWarningIssued = true;
             console.warn("NGE web: fullscreen was requested, but the Fullscreen API is unavailable.");
@@ -96,20 +105,23 @@ function showFullscreenButton(config, canvas, show){
     }
 
     const button = document.querySelector("#ngeFullscreenButton");
-    if(!config.showFullScreenButton){
+    if(!config.showFullScreenButton || navigator.standalone || window.matchMedia?.("(display-mode: standalone)").matches){
         if(button) button.remove();
         return;
     }
-    if(requested && !button){
-        const el = document.createElement("div");
+    const visible = requested || config.offerFullscreen === true;
+    if(visible && !button){
+        const el = document.createElement("button");
+        el.type = "button";
+        el.setAttribute("aria-label", navigator.language?.startsWith("it") ? "Schermo intero" : "Fullscreen");
         el.setAttribute("id", "ngeFullscreenButton");
         el.innerHTML = '<span class="ngeFullscreenIcon"></span>';  
         document.body.appendChild(el);
         el.addEventListener("click", (e) => {
             e.stopPropagation();
-            requestAppFullscreen(canvas);
+            requestAppFullscreen(canvas, true);
         });
-    }else if(!requested && button){
+    }else if(!visible && button){
         button.remove();
     }   
 }
@@ -119,11 +131,7 @@ function tweakConfig(config){
     if(typeof config.is_capacitor === "undefined"){
         config.is_capacitor = typeof Capacitor !== "undefined" && Capacitor.getPlatform
     };
-    if(typeof config.enableWebWorker === "undefined"){
-        config.enableWebWorker = typeof config.enable_web_worker === "undefined"
-            ? !config.is_capacitor
-            : Boolean(config.enable_web_worker);
-    }
+    config.enableWebWorker = Boolean(config.enableWebWorker ?? config.enable_web_worker ?? false);
     if(typeof config.webRuntime === "undefined"){
         config.webRuntime = config.web_runtime || "wasm-gc";
     }
@@ -143,16 +151,20 @@ function tweakConfig(config){
 
 export default async function launch(config){
     config = tweakConfig(config);
-    buildLabel = config.webBuild ? `Build ${config.webBuild} · ${config.webRuntime}` : null;
-    console.log("Launch with config",config)
+    // Both execution modes already pass main(String[] args) through the runtime.
+    const overrides = config.appSettingsOverrides;
+    const args = overrides && Object.keys(overrides).length ? ["--nge-settings=" + JSON.stringify(overrides)] : [];
+    // Launch overrides can contain private invitation URLs. Do not log them.
 
     const canvas = document.querySelector(config.canvasSelector);
+    if (config.offerFullscreen) showFullscreenButton(config, canvas, false);
     Binds.addEventListener("toggleFullscreen", (v) => {
         showFullscreenButton(config, canvas,v);
     });
     // Browsers only allow requestFullscreen() while handling a user gesture.
     // Remember the application preference and honor it on the next canvas click.
     canvas.addEventListener("click", () => requestAppFullscreen(canvas), true);
+    canvas.addEventListener("touchend", () => requestAppFullscreen(canvas), {capture: true, passive: true});
 
     // make canvas always full screen
     let resizeTimeout = null;
@@ -161,10 +173,7 @@ export default async function launch(config){
             clearTimeout(resizeTimeout);
         }
         resizeTimeout = setTimeout(()=>{
-            canvas.style.width = window.innerWidth + 'px';
-            canvas.style.height = window.innerHeight + 'px';
-            const width = Math.max(Math.round(window.innerWidth), 1);
-            const height = Math.max(Math.round(window.innerHeight), 1);
+            const {width, height} = WindowHooks.layoutCanvas(canvas, config, window);
             const pixelRatio = Number.isFinite(window.devicePixelRatio) && window.devicePixelRatio > 0
                 ? window.devicePixelRatio
                 : 1;
@@ -173,6 +182,8 @@ export default async function launch(config){
         },100);     
     }
     window.addEventListener('resize', resize);
+    window.visualViewport?.addEventListener('resize', resize);
+    WindowHooks.layoutCanvas(canvas, config, window);
     canvas.addEventListener('resize', resize);
 
     // listen to loss of webgl context
@@ -236,6 +247,10 @@ export default async function launch(config){
         }
     }
 
+    // Report the selected runtime after capability checks, not just the requested preference.
+    const execution = runInWorker ? "Web Worker" : config.enableWebWorker ? "Main thread (fallback)" : "Main thread";
+    buildLabel = config.webBuild ? `Build ${config.webBuild} · ${config.webRuntime} · ${execution}` : execution;
+
     // Bind client actions
     bind(canvas, renderTarget);
 
@@ -260,7 +275,7 @@ export default async function launch(config){
         console.info("NGE web: executing on a Web Worker with SharedArrayBuffer.");
         Binds.addEventListener("ready", () => {
             console.log("NGE worker is ready");
-            Binds.fireEvent("main", { args: [], config }).then(() => {
+            Binds.fireEvent("main", { args, config }).then(() => {
                 resize();
             })
         });
@@ -271,7 +286,7 @@ export default async function launch(config){
         const runtime = await loadRuntime(config);
         Binds.addEventListener("ready", () => {
             console.log(`Starting NGE with TeaVM ${runtime.backend}`);
-            runtime.main([]);
+            runtime.main(args);
             resize();
         });
         Binds.fireEvent("ready");

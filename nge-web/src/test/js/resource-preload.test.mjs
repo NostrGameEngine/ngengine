@@ -5,6 +5,7 @@ import vm from 'node:vm';
 import { webcrypto } from 'node:crypto';
 
 const sw = readFileSync(new URL('../../main/resources/sw.js', import.meta.url), 'utf8');
+const resolver = readFileSync(new URL('../../main/resources/asset-resolver.js', import.meta.url), 'utf8');
 const library = readFileSync(new URL('../../main/resources/zip-core.js', import.meta.url), 'utf8');
 const scope = 'https://game.test/play/';
 const cachedBodies = new WeakMap();
@@ -72,6 +73,7 @@ async function fixture({ range = true, cache = new Map(), archive, files, corrup
         }
         return new Response('missing', { status: 404 });
     };
+    vm.runInContext(resolver, context);
     vm.runInContext(sw, context);
     return { context, cache, archive, files, parsed, messages, requests, intervals,
         fetch(path) {
@@ -83,6 +85,45 @@ async function fixture({ range = true, cache = new Map(), archive, files, corrup
         start: () => context.startPreload('ngeapp.json'),
         state: () => context.initialize() };
 }
+
+test('direct access shares ZIP jobs and works without CacheStorage or a controller', async () => {
+    const f = await fixture({publishBundleSize: true});
+    const network = f.context.fetch;
+    f.context.caches = undefined;
+    const messages = [];
+    const preload = await f.context.installNgeAssetFetch(scope, 'ngeapp.json', data => messages.push(data));
+    assert.equal(f.context.fetch, network);
+    assert.equal(f.requests.filter(r => r.url.endsWith('.zip')).length, 0);
+    const direct = f.context.ngeFetch;
+    const pair = await Promise.all([direct('second.txt'), direct(new Request(scope + 'second.txt'))]);
+    for (const response of pair) assert.equal(await response.text(), 'second resource');
+    assert.equal(f.requests.some(r => r.url.endsWith('/second.txt')), false);
+    assert.ok(f.requests.some(r => r.url.endsWith('.zip') && r.range));
+    await preload();
+    assert.equal(messages.at(-1).complete, true);
+    const count = f.requests.length;
+    assert.equal(await (await direct('third.txt')).text(), 'third resource');
+    assert.equal(f.requests.length, count);
+});
+
+test('direct access only intercepts ordinary manifest reads', async () => {
+    const f = await fixture({range: false});
+    const calls = [];
+    f.context.ngeFetch = async (...args) => { calls.push(args); return new Response('normal'); };
+    await f.context.installNgeAssetFetch(scope, 'ngeapp.json', () => {});
+    for (const [url, options] of [
+        ['../second.txt'], ['other.txt'], ['second.txt?foo=1'], ['https://other.test/second.txt'],
+        ['second.txt', {method: 'POST'}], ['second.txt', {headers: {Range: 'bytes=0-5'}}],
+        ['second.txt', {headers: {Authorization: 'example'}}],
+    ]) {
+        assert.equal(await (await f.context.ngeFetch(url, options)).text(), 'normal');
+        assert.deepEqual(calls.at(-1), [url, options]);
+    }
+    assert.equal(await (await f.context.ngeFetch('third.txt')).text(), 'third resource');
+    const abort = new AbortController();
+    abort.abort();
+    await assert.rejects(f.context.ngeFetch('third.txt', {signal: abort.signal}), {name:'AbortError'});
+});
 
 test('Wasm GC streams before CacheStorage commits and is reusable offline', async () => {
     const path = 'webapp.wasm.gz';

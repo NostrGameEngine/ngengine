@@ -11,7 +11,9 @@ backend. Configure it in `ngeapp.json`:
 }
 ```
 
-`enable_web_worker` defaults to `true` outside Capacitor. When enabled, the
+`enable_web_worker` defaults to `false`. Set it to `true` as shown above to
+opt in, or select **Use Web Worker** before pressing **Play** for a single launch.
+When enabled, the
 launcher runs the game on a module Web Worker only if the browser supports the
 Worker API, `OffscreenCanvas`, canvas transfer, `SharedArrayBuffer`, `Atomics`,
 and cross-origin isolation. High-frequency render, resize and input events use
@@ -34,6 +36,27 @@ Cross-Origin-Resource-Policy: same-origin
 
 The bundled `dev-server.mjs` supplies these headers and the correct
 `application/wasm` content type for local testing.
+
+## App settings at launch
+
+Set `Language` in `ngeapp.json` for the default language. `BaseLanguage` is the
+fallback for missing translations. To override settings for a launch, pass
+`appSettingsOverrides: { Language: "it" }` in the launcher configuration or
+add controls inside `#ngeSplash`:
+
+```html
+<select data-nge-setting="Language">
+    <option value="">Use game settings</option>
+    <option value="en">English</option>
+    <option value="it">Italiano</option>
+</select>
+```
+
+Nonempty controls take precedence over the supplied overrides. Checkboxes
+produce booleans and numeric inputs produce numbers. Both execution modes
+pass the overrides to Java as a single `--nge-settings=<JSON>` argument.
+Call `settings.applyLaunchOverrides(args)` after loading user preferences and
+before `NGEApplication.createApp(...)`. The launcher does not save settings.
 
 ## Restarting
 

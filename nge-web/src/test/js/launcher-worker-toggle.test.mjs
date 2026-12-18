@@ -33,9 +33,43 @@ async function launcher(config, capacitor, hasToggle = true, serviceWorker) {
     return { toggle, preload, autoLaunch: launched, play: () => { play(); return launched; } };
 }
 
-test('worker toggle follows app settings and launcher defaults', async () => {
+test('direct and worker launches pass the same optional settings to main', async () => {
+    const script = readFileSync(new URL('../../main/resources/launcher.js', import.meta.url), 'utf8');
+    for (const useWorker of [false, true]) {
+        const listeners = {};
+        let args;
+        const noop = () => {};
+        const canvas = { addEventListener: noop, transferControlToOffscreen: noop, style: {} };
+        const context = vm.createContext({
+            console, setTimeout: noop,
+            window: { addEventListener: noop }, document: { querySelector: () => canvas },
+            Worker: class { addEventListener() {} },
+            WindowHooks: { layoutCanvas: noop }, findMissingWebWorkerRequirements: () => [],
+            Binds: {
+                addEventListener: (key, fn) => { listeners[key] = fn; },
+                registerWorker: () => listeners.ready(),
+                async fireEvent(key, payload) {
+                    if (key === 'main') args = payload.args;
+                    else listeners[key]();
+                }
+            },
+            loadRuntime: async () => ({ main: values => { args = values; } })
+        });
+        const launch = vm.runInContext(script.slice(script.indexOf('function tweakConfig('))
+            .replace('export default ', '') + '\nfunction bind() {} function animLoop() {} function renderLoadingAnimation() {}\nlaunch', context);
+        await launch({enableWebWorker: useWorker});
+        assert.deepEqual([...args], []);
+        await launch({enableWebWorker: useWorker, appSettingsOverrides: {Language: 'it'}});
+        assert.deepEqual([...args], ['--nge-settings={"Language":"it"}']);
+    }
+});
+
+test('worker toggle and direct launch agree on defaults and explicit overrides', async () => {
+    const script = readFileSync(new URL('../../main/resources/launcher.js', import.meta.url), 'utf8');
+    const tweakConfig = vm.runInNewContext(script.slice(script.indexOf('function tweakConfig('),
+        script.indexOf('export default async function launch(')) + '\ntweakConfig');
     for (const [config, expected] of [
-        [{}, true],
+        [{}, false],
         [{ enable_web_worker: false }, false],
         [{ enable_web_worker: true }, true],
         [{ enableWebWorker: false, enable_web_worker: true }, false],
@@ -44,11 +78,12 @@ test('worker toggle follows app settings and launcher defaults', async () => {
         [{ is_capacitor: true, enable_web_worker: true }, true]
     ]) {
         const { toggle } = await launcher(config);
+        assert.equal(tweakConfig({ ...config }).enableWebWorker, expected);
         assert.equal(toggle.checked, expected);
         assert.equal(toggle.disabled, false);
     }
     assert.equal((await launcher({}, { getPlatform: () => 'ios' })).toggle.checked, false);
-    assert.equal((await launcher({}, { getPlatform: () => 'web' })).toggle.checked, true);
+    assert.equal((await launcher({}, { getPlatform: () => 'web' })).toggle.checked, false);
 });
 
 test('Play applies both override aliases without changing the original configuration', async () => {
@@ -114,18 +149,29 @@ test('a fresh service worker installs without a second update request', async ()
     assert.deepEqual(steps, ['activated']);
 });
 
-test('a rejected service worker leaves a visible reason and a retry without starting Wasm', async () => {
-    let retryClick;
-    const title = {}, detail = {}, retry = {addEventListener(_, cb) { retryClick = cb; }};
-    const button = { cloneNode: () => retry, replaceWith(replacement) { assert.equal(replacement, retry); } };
-    const splash = {querySelector: name => ({h2:title, '.lastIndexed':detail, 'button#play':button})[name]};
-    const context = vm.createContext({console: {error() {}}, URL,
+test('a rejected service worker uses direct ZIP access before enabling Play', async () => {
+    const toggle = { checked: true, disabled: false };
+    const splash = {querySelector: name => name === '#useWebWorker' ? toggle : null};
+    let installed = false, started = false;
+    const context = vm.createContext({console: {warn() {}, error() {}}, URL, setTimeout, clearTimeout,
+        installNgeAssetFetch: async (scope, config) => {
+            assert.equal(scope, 'https://game.test/play/');
+            assert.equal(config, 'ngeapp.json');
+            installed = true;
+            return () => { started = true; };
+        },
         window: {location:new URL('https://game.test/play/'), addEventListener() {}},
         navigator: {serviceWorker: {addEventListener() {}, async register() { throw Error('SSL certificate error'); }}}});
-    vm.runInContext(source, context);
-    assert.equal(await context.startPreloader(splash, true), false);
-    assert.match(title.textContent, /service worker/);
-    assert.match(detail.textContent, /SSL certificate error/);
-    assert.equal(retry.disabled, false);
-    assert.equal(typeof retryClick, 'function');
+    vm.runInContext(source.replace('import("./zip-core.js")', 'null')
+        .replace('import("./asset-resolver.js")', 'null'), context);
+    const config = {bundle: 'app.zip', enable_web_worker: true};
+    assert.equal(await context.startPreloader(splash, true, config), true);
+    assert.equal(installed, true);
+    assert.equal(started, false);
+    assert.equal(toggle.checked, false);
+    assert.equal(toggle.disabled, true);
+    assert.equal(config.enable_web_worker, false);
+    context.navigator = {};
+    assert.equal(await context.startPreloader(splash, false, config), true);
+    assert.equal(started, true);
 });
