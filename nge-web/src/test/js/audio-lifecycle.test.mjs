@@ -40,8 +40,9 @@ function renderer() {
     const source = readFileSync(new URL('../../main/resources/org/ngengine/web/AudioRenderer.js', import.meta.url), 'utf8')
         .replace('import Binds from "./WebBindsHub.js";', '')
         .replace('export default {', 'globalThis.renderer = {');
+    const document = { hidden: false, addEventListener: (name, callback) => gestures.set(name, callback) };
     const context = vm.createContext({
-        window: { AudioContext: Context, addEventListener: (name, callback) => gestures.set(name, callback) },
+        window: { document, AudioContext: Context, addEventListener: (name, callback) => gestures.set(name, callback) },
         Binds: {
             addEventListener: (name, callback) => listeners.set(name, callback),
             notify: (...args) => { events.push(args); }
@@ -52,8 +53,60 @@ function renderer() {
     const call = (name, ...args) => listeners.get(name)(...args);
     call('createAudioContext', 44100, 1);
     call('createAudioSource', 1, 2);
-    return { call, events, nodes, gestures, audioContext, resumes: () => resumes };
+    return { call, events, nodes, gestures, document, audioContext, resumes: () => resumes };
 }
+
+test('returning from another app restores interrupted audio without restarting or unpausing sources', () => {
+    const { call, audioContext, document, gestures, nodes, resumes } = renderer();
+    audioContext.state = 'running';
+    call('playAudioSource', 1, 2);
+    call('createAudioSource', 1, 3);
+    call('playAudioSource', 1, 3);
+    call('pauseAudioSource', 1, 3);
+    const before = nodes.length;
+    document.hidden = true;
+    audioContext.state = 'interrupted';
+    audioContext.onstatechange();
+    gestures.get('visibilitychange')();
+    gestures.get('focus')();
+    assert.equal(resumes(), 0);
+    document.hidden = false;
+    gestures.get('visibilitychange')();
+    gestures.get('focus')();
+    assert.equal(resumes(), 1);
+    assert.equal(nodes.length, before);
+    assert.equal(audioContext.nge.sources[3].started, false);
+});
+
+test('restores late interruptions and ignores freed contexts', async () => {
+    const { call, audioContext, gestures, resumes } = renderer();
+    gestures.get('pageshow')();
+    await Promise.resolve();
+    audioContext.state = 'interrupted';
+    audioContext.onstatechange();
+    assert.equal(resumes(), 2);
+    call('freeAudioContext', 1);
+    assert.equal(audioContext.onstatechange, null);
+    audioContext.state = 'suspended';
+    gestures.get('focus')();
+    assert.equal(resumes(), 2);
+});
+
+test('a blocked automatic resume can be retried on a real touch', async () => {
+    const { audioContext, gestures, resumes } = renderer();
+    const resume = audioContext.resume;
+    let attempts = 0;
+    audioContext.resume = () => { attempts++; return new Promise(() => {}); };
+    gestures.get('focus')();
+    gestures.get('pageshow')();
+    assert.equal(attempts, 1);
+    audioContext.resume = () => Promise.reject(new Error('user activation required'));
+    gestures.get('pointerup')({ isTrusted: true });
+    await Promise.resolve();
+    audioContext.resume = resume;
+    gestures.get('touchend')({ isTrusted: true });
+    assert.equal(resumes(), 1);
+});
 
 test('auto-started audio resumes on the first trusted gesture', () => {
     const { gestures, resumes } = renderer();

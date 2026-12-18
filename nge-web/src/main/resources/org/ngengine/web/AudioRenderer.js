@@ -1,6 +1,24 @@
 import Binds from "./WebBindsHub.js";
 
 const instances = {};
+
+// The page owns Web Audio even when the game loop runs in a worker. Resume the
+// clock, not the sources: their offsets, queued PCM and deliberate pauses survive.
+function resumeContext(ctx, gesture = false) {
+    if (window.document.hidden || (ctx.state !== "suspended" && ctx.state !== "interrupted")) return;
+    // Autoplay policy can leave a resume promise pending until the next real gesture.
+    if (!gesture && ctx.nge.resuming) return;
+    const request = ctx.resume();
+    ctx.nge.resuming = request;
+    const settled = () => {
+        if (ctx.nge.resuming === request) ctx.nge.resuming = null;
+    };
+    request.then(settled, settled);
+}
+
+function restoreAudio() {
+    for (const ctx of Object.values(instances)) resumeContext(ctx);
+}
  
 function createAudioContext(sampleRate, id){
     const options = {
@@ -17,12 +35,17 @@ function createAudioContext(sampleRate, id){
     ctx.nge.env = false;
 
     instances[id] = ctx;
+    // Safari can report an interruption after the visibility event has fired.
+    ctx.onstatechange = () => {
+        if (ctx.state === "interrupted") resumeContext(ctx);
+    };
 }
 
 
 function freeAudioContext(id){
     const ctx = instances[id];
     if(ctx){
+        ctx.onstatechange = null;
         ctx.nge.convolver.disconnect();
         for(const src of Object.values(ctx.nge.sources)){
             if (src.stream) {
@@ -487,15 +510,17 @@ function setAudioContextListener(
 }
 
 function bind(){
-    // Auto-started games may not have a user gesture until after audio initializes.
+    window.document.addEventListener("visibilitychange", restoreAudio);
+    window.addEventListener("pageshow", restoreAudio);
+    window.addEventListener("focus", restoreAudio);
+    // A user gesture may still be required after an OS interruption or autoplay.
     const resumeAudio = event => {
         if (!event.isTrusted) return;
-        for (const context of Object.values(instances)) {
-            if (context.state === 'suspended') context.resume().catch(() => {});
-        }
+        for (const ctx of Object.values(instances)) resumeContext(ctx, true);
     };
-    window.addEventListener('click', resumeAudio, true);
-    window.addEventListener('keydown', resumeAudio, true);
+    for (const type of ["touchend", "pointerup", "click", "keydown"]) {
+        window.addEventListener(type, resumeAudio, { capture: true, passive: true });
+    }
     Binds.addEventListener("createAudioContext", (sampleRate, id) => {
         createAudioContext(sampleRate, id);
          
