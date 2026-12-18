@@ -67,9 +67,27 @@ public class AppComponentLoader implements ComponentLoader {
     }
 
     protected void preload(Object obj, Consumer<Throwable> finished) {
+        preload(obj, finished, true);
+    }
+
+    private void preload(Object obj, Consumer<Throwable> finished, boolean retryTimeout) {
         try {
             app.getRenderManager().preload(obj, result -> {
                 switch (result.outcome()) {
+                    case TIMED_OUT:
+                        // A cold start can stall the render loop past the fence deadline.
+                        // Keep the original reservation until the next attempt finishes.
+                        if (retryTimeout && result.failure() == null) {
+                            try {
+                                app.enqueue(() -> preload(obj, finished, false));
+                            } catch (RuntimeException error) {
+                                finished.accept(error);
+                            }
+                        } else {
+                            finished.accept(result.failure() != null ? result.failure()
+                                : new IllegalStateException("GPU preload: " + result.outcome()));
+                        }
+                        break;
                     case GPU_COMPLETE:
                     case UNSUPPORTED:
                     case NON_WAITABLE:
