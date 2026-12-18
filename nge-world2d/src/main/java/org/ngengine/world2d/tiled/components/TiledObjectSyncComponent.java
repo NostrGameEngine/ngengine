@@ -40,6 +40,11 @@ import com.jme3.asset.AssetManager;
  */
 public class TiledObjectSyncComponent extends AbstractComponent implements TiledNetcodeFragment, TiledEntityLifecycleFragment, TiledEntityLogicFragment {
     private static final float FALLBACK_WORLD_SCALE = 1f;
+    private static final long MAX_ADAPTIVE_DELAY_MILLIS = 650;
+    private static final long IDLE_SETTLE_AFTER_MILLIS = 600;
+    private static final String POSE_TIMESTAMP = "nge:internal:pose-time";
+    private static final String POSE_RESUMED = "nge:internal:pose-resumed";
+    private static final long MIN_STATIONARY_MILLIS = 250;
 
     private boolean despawnRequested = false;
     private transient TransformInterpolatorAndPredictor transformInterpolator;
@@ -48,6 +53,18 @@ public class TiledObjectSyncComponent extends AbstractComponent implements Tiled
     private transient float[] sampledAnglesScratch;
     private transient long lastSnapshotPointMillis = Long.MIN_VALUE;
     private transient String lastAuthorityPeer = null;
+    private transient long poseTimestamp;
+    private transient long lastStationaryObservation;
+    private transient long motionResumedAt;
+    private transient long lastSentTranslation;
+    private transient long lastSentRotation;
+    private transient long lastSourcePointMillis = Long.MIN_VALUE;
+    private transient long sourceClockOffset;
+    private transient long deliveryHorizonMillis;
+    private transient long lastPoseArrivalMillis;
+    private transient long playbackMillis = Long.MIN_VALUE;
+    private transient long lastPlaybackUpdateMillis = Long.MIN_VALUE;
+    private transient boolean recovering;
 
     @Override
     protected void onEnable(ComponentManager mng, boolean firstTime) {
@@ -56,7 +73,10 @@ public class TiledObjectSyncComponent extends AbstractComponent implements Tiled
         snapshotTransformScratch = null;
         sampledTransformScratch = null;
         sampledAnglesScratch = null;
-        lastSnapshotPointMillis = Long.MIN_VALUE;
+        resetPlayback();
+        poseTimestamp = 0;
+        lastStationaryObservation = 0;
+        motionResumedAt = 0;
         lastAuthorityPeer = null;
     }
 
@@ -69,7 +89,10 @@ public class TiledObjectSyncComponent extends AbstractComponent implements Tiled
         snapshotTransformScratch = null;
         sampledTransformScratch = null;
         sampledAnglesScratch = null;
-        lastSnapshotPointMillis = Long.MIN_VALUE;
+        resetPlayback();
+        poseTimestamp = 0;
+        lastStationaryObservation = 0;
+        motionResumedAt = 0;
         lastAuthorityPeer = null;
     }
 
@@ -120,7 +143,27 @@ public class TiledObjectSyncComponent extends AbstractComponent implements Tiled
                 ? snapshotTile.getTileset().getSource() : null);
         }
         Map<String, Object> properties = sanitizeProperties(entity.getAllProperties());
-        snapshot.setProperties(properties != null ? properties : Map.of());
+        // Keep identical poses replaceable and suppressible by the diff protocol.
+        long now = Clock.currentTimeMillis();
+        boolean describeIdle = getSparsePoseResumeWindowMillis() > 0;
+        if (poseTimestamp == 0 || lastSentTranslation != packed[0] || lastSentRotation != packed[1]) {
+            if (describeIdle && lastStationaryObservation - poseTimestamp >= MIN_STATIONARY_MILLIS
+                    && now - lastStationaryObservation <= MIN_STATIONARY_MILLIS) {
+                motionResumedAt = lastStationaryObservation;
+            }
+            lastStationaryObservation = 0;
+            poseTimestamp = Math.max(now, poseTimestamp + 1);
+            lastSentTranslation = packed[0];
+            lastSentRotation = packed[1];
+        } else if (describeIdle) {
+            lastStationaryObservation = now;
+        }
+        Map<String, Object> wireProperties = new HashMap<>(properties);
+        wireProperties.put(POSE_TIMESTAMP, poseTimestamp);
+        if (describeIdle) {
+            wireProperties.put(POSE_RESUMED, motionResumedAt);
+        }
+        snapshot.setProperties(wireProperties);
         return (T) snapshot;
     }
 
@@ -150,24 +193,81 @@ public class TiledObjectSyncComponent extends AbstractComponent implements Tiled
         if ((lastAuthorityPeer == null && currentAuthorityPeer != null)
             || (lastAuthorityPeer != null && !lastAuthorityPeer.equals(currentAuthorityPeer))) {
             transformInterpolator.clear();
-            lastSnapshotPointMillis = Long.MIN_VALUE;
+            resetPlayback();
         }
         lastAuthorityPeer = currentAuthorityPeer;
 
-        // 2D tiled coordinates are mapped into 3D transforms as X/Z, keeping Y flat.
-        snapshotTransformScratch.getTranslation().set(decodedPosition.x, 0f, decodedPosition.z);
-        snapshotTransformScratch.getRotation().set(decodedRotation).normalizeLocal();
-        snapshotTransformScratch.getScale().set(1f, 1f, 1f);
-
+        Map<String, Object> props = snapshot.getProperties();
+        Object sourceTime = props != null ? props.get(POSE_TIMESTAMP) : null;
+        long sourceMillis = sourceTime instanceof Long ? (Long) sourceTime : 0L;
         long nowMillis = Clock.currentTimeMillis();
-        if (nowMillis <= lastSnapshotPointMillis) {
-            nowMillis = lastSnapshotPointMillis + 1L;
-        }
-        lastSnapshotPointMillis = nowMillis;
-        transformInterpolator.addTransformPoint(nowMillis, snapshotTransformScratch);
+        if (sourceMillis <= 0 || sourceMillis != lastSourcePointMillis) {
+            long pointMillis = nowMillis;
+            long sourceGap = sourceMillis - lastSourcePointMillis;
+            if (sourceMillis > 0) {
+                if (lastSourcePointMillis <= 0 || sourceGap <= 0 || sourceGap > 5_000) {
+                    sourceClockOffset = nowMillis - sourceMillis;
+                } else {
+                    // Preserve sender spacing, including when several snapshots arrive in one frame.
+                    pointMillis = sourceMillis + sourceClockOffset;
+                }
+            }
+            if (lastSnapshotPointMillis != Long.MIN_VALUE) {
+                long arrivalGap = nowMillis - lastPoseArrivalMillis;
+                long adaptiveCap = getMaxAdaptiveInterpolationDelayMillis();
+                // A long wait between two closely spaced source poses is a delivery stall,
+                // not an idle actor starting to move again.
+                boolean deliveryStall = sourceGap > 0 && sourceGap < 500 && arrivalGap > sourceGap;
+                if (arrivalGap > 0 && (arrivalGap < 1_000 || deliveryStall)) {
+                    // The oldest pose we had just before this arrival may lag well beyond the
+                    // sender's nominal cadence. Keep enough history queued to cover that gap.
+                    long horizon = Math.min(adaptiveCap, nowMillis - lastSnapshotPointMillis + 30);
+                    deliveryHorizonMillis = Math.max(horizon,
+                        Math.max(0L, deliveryHorizonMillis - Math.max(1L, arrivalGap / 125L)));
+                }
+                pointMillis = Math.max(pointMillis, lastSnapshotPointMillis + 1);
+            }
+            boolean discontinuity = lastSnapshotPointMillis != Long.MIN_VALUE
+                && pointMillis - lastSnapshotPointMillis <= 500
+                && Math.hypot(decodedPosition.x - snapshotTransformScratch.getTranslation().x,
+                    decodedPosition.z - snapshotTransformScratch.getTranslation().z) > 5 * resolveWorldScale(map);
+            if (discontinuity) {
+                transformInterpolator.clear();
+                playbackMillis = Long.MIN_VALUE;
+                recovering = false;
+            }
+            long resumeWindow = getSparsePoseResumeWindowMillis();
+            if (!discontinuity && resumeWindow > 0 && lastSourcePointMillis > 0 && sourceGap > 800
+                    && lastSnapshotPointMillis != Long.MIN_VALUE
+                    && pointMillis - lastSnapshotPointMillis > resumeWindow) {
+                Object resumed = props != null ? props.get(POSE_RESUMED) : null;
+                long stationaryUntil = resumed instanceof Long ? (Long) resumed : -1;
+                // Older senders lack a hint. Preserve short idle resumes, but don't
+                // squeeze a traversal over a missing sample range into one frame burst.
+                double traveled = Math.hypot(decodedPosition.x - snapshotTransformScratch.getTranslation().x,
+                        decodedPosition.z - snapshotTransformScratch.getTranslation().z);
+                long holdUntil = stationaryUntil < 0 && traveled < resolveWorldScale(map) * 0.125
+                        ? pointMillis - resumeWindow
+                        : stationaryUntil > lastSourcePointMillis && stationaryUntil < sourceMillis
+                                ? Math.min(pointMillis - resumeWindow, stationaryUntil + sourceClockOffset)
+                                : lastSnapshotPointMillis;
+                if (holdUntil > lastSnapshotPointMillis) {
+                    transformInterpolator.addTransformPoint(holdUntil, snapshotTransformScratch);
+                }
+            }
+            lastSourcePointMillis = sourceMillis;
+            lastSnapshotPointMillis = pointMillis;
+            lastPoseArrivalMillis = nowMillis;
 
-        if (transformInterpolator.size() == 1) {
-            applyTransform(entity, snapshotTransformScratch);
+            // 2D tiled coordinates map to X/Z, keeping Y flat.
+            snapshotTransformScratch.getTranslation().set(decodedPosition.x, 0f, decodedPosition.z);
+            snapshotTransformScratch.getRotation().set(decodedRotation).normalizeLocal();
+            snapshotTransformScratch.getScale().set(1f, 1f, 1f);
+            boolean initial = playbackMillis == Long.MIN_VALUE && transformInterpolator.size() == 0;
+            transformInterpolator.addTransformPoint(pointMillis, snapshotTransformScratch);
+            if (initial) {
+                applyTransform(entity, snapshotTransformScratch);
+            }
         }
         entity.setName(snapshot.getName());
         entity.setClazz(snapshot.getClazz());
@@ -182,8 +282,7 @@ public class TiledObjectSyncComponent extends AbstractComponent implements Tiled
             }
         }
         applyTileFromSnapshot(entity, snapshot);
-        Map<String, Object> props = snapshot.getProperties();
-        entity.setProperties(props != null ? props : Map.of());
+        entity.setProperties(entityProperties(snapshot));
     }
 
     @Override
@@ -195,30 +294,106 @@ public class TiledObjectSyncComponent extends AbstractComponent implements Tiled
             if (transformInterpolator != null) {
                 transformInterpolator.clear();
             }
-            lastSnapshotPointMillis = Long.MIN_VALUE;
+            resetPlayback();
             lastAuthorityPeer = null;
             return;
         }
-        if (transformInterpolator == null || transformInterpolator.size() == 0) {
+        if (transformInterpolator == null || lastSnapshotPointMillis == Long.MIN_VALUE) {
             return;
         }
         TiledObjectEntity entity = (TiledObjectEntity) entry;
-        ensureInterpolatorState(entity.getObjectGroup() != null ? entity.getObjectGroup().getMap() : null);
-        TransformInterpolatorAndPredictor.SampleResult sample = transformInterpolator.sample(Clock.currentTimeMillis(), sampledTransformScratch);
-        if (sample.status == TransformInterpolatorAndPredictor.Status.EMPTY) {
-            return;
+        TiledMap map = entity.getObjectGroup() != null ? entity.getObjectGroup().getMap() : null;
+        long now = Clock.currentTimeMillis();
+        long baseDelay = transformInterpolator.getInterpolationDelayMillis();
+        long delay = Math.max(baseDelay, deliveryHorizonMillis);
+        long desired = now - delay;
+        long elapsed = lastPlaybackUpdateMillis == Long.MIN_VALUE
+            ? 0L : Math.max(0L, now - lastPlaybackUpdateMillis);
+        lastPlaybackUpdateMillis = now;
+        if (playbackMillis == Long.MIN_VALUE) {
+            playbackMillis = desired;
+        } else {
+            // Slowly adjust the buffer instead of alternating between sprinting and waiting.
+            long expected = playbackMillis + elapsed;
+            long correction = desired - expected;
+            long slower = elapsed == 0 ? 0 : Math.max(1L, elapsed / 5L);
+            long faster = elapsed == 0 ? 0 : Math.max(1L, elapsed / 10L);
+            playbackMillis = expected + Math.max(-slower, Math.min(faster, correction));
+            playbackMillis = Math.min(now - baseDelay, playbackMillis);
         }
-        if (sample.status == TransformInterpolatorAndPredictor.Status.LAG) {
-            // Reliable transform snapshots may be suppressed while an entity is idle.
-            // If the next authoritative update arrives beyond the interpolation gap,
-            // recover to that latest absolute transform instead of freezing forever.
-            applyTransform(entity, snapshotTransformScratch);
-            transformInterpolator.clear();
-            lastSnapshotPointMillis = Long.MIN_VALUE;
-            return;
+        TransformInterpolatorAndPredictor.SampleResult sample =
+            transformInterpolator.sample(now, now - playbackMillis, sampledTransformScratch,
+                getSparsePoseResumeWindowMillis() > 0,
+                getSparsePoseResumeWindowMillis() > 0 ? getMaxAdaptiveInterpolationDelayMillis() : 0);
+        Transform target = sampledTransformScratch;
+        if (sample.isLagging()) {
+            recovering = true;
+            if (sample.extrapolationMillis > 0 && now - lastPoseArrivalMillis < IDLE_SETTLE_AFTER_MILLIS) {
+                // Out of samples briefly. Don't pull the rendered pose backward to an older packet.
+                return;
+            }
+            // A quiet stream may just be stationary; settle on the last known pose without clearing history.
+            target = snapshotTransformScratch;
+        } else if (sample.status == TransformInterpolatorAndPredictor.Status.RECOVERED_WITH_SNAP) {
+            recovering = true;
         }
 
-        applyTransform(entity, sampledTransformScratch);
+        float smoothing = getRemoteMotionSmoothingSeconds();
+        if (recovering || smoothing > 0f) {
+            double dx = target.getTranslation().x - entity.getX();
+            double dy = target.getTranslation().z - entity.getY();
+            double distance = Math.hypot(dx, dy);
+            if (distance > 5 * resolveWorldScale(map) || tpf <= 0f || distance < 0.05) {
+                applyTransform(entity, target);
+                recovering = false;
+            } else {
+                double alpha = 1.0 - Math.exp(-Math.min(elapsed, 100L) / (1000.0 * (recovering ? 0.075 : smoothing)));
+                entity.setX(entity.getX() + alpha * dx);
+                entity.setY(entity.getY() + alpha * dy);
+                sampledAnglesScratch = target.getRotation().toAngles(sampledAnglesScratch);
+                double angle = Math.toDegrees(sampledAnglesScratch[2]) - entity.getRotation();
+                entity.setRotation(entity.getRotation() + alpha * Math.IEEEremainder(angle, 360));
+            }
+        } else {
+            applyTransform(entity, target);
+        }
+    }
+
+    private void resetPlayback() {
+        lastSnapshotPointMillis = Long.MIN_VALUE;
+        lastSourcePointMillis = Long.MIN_VALUE;
+        deliveryHorizonMillis = 0;
+        lastPoseArrivalMillis = 0;
+        playbackMillis = Long.MIN_VALUE;
+        lastPlaybackUpdateMillis = Long.MIN_VALUE;
+        recovering = false;
+    }
+
+    protected long getMaxAdaptiveInterpolationDelayMillis() {
+        return MAX_ADAPTIVE_DELAY_MILLIS;
+    }
+
+    /** Optional transition length after source poses were suppressed for a long idle. */
+    protected long getSparsePoseResumeWindowMillis() {
+        return 0L;
+    }
+
+    protected float getRemoteMotionSmoothingSeconds() {
+        return 0f;
+    }
+
+    static Map<String, Object> entityProperties(TiledObjectSnapshotMessage snapshot) {
+        Map<String, Object> properties = snapshot.getProperties();
+        if (properties == null) {
+            return Map.of();
+        }
+        if (!properties.containsKey(POSE_TIMESTAMP) && !properties.containsKey(POSE_RESUMED)) {
+            return properties;
+        }
+        Map<String, Object> clean = new HashMap<>(properties);
+        clean.remove(POSE_TIMESTAMP);
+        clean.remove(POSE_RESUMED);
+        return clean;
     }
 
     private void applyTransform(TiledObjectEntity entity, Transform transform) {
@@ -256,7 +431,10 @@ public class TiledObjectSyncComponent extends AbstractComponent implements Tiled
         if (transformInterpolator != null) {
             transformInterpolator.clear();
         }
-        lastSnapshotPointMillis = Long.MIN_VALUE;
+        resetPlayback();
+        poseTimestamp = 0;
+        lastStationaryObservation = 0;
+        motionResumedAt = 0;
         lastAuthorityPeer = null;
     }
 
@@ -265,7 +443,10 @@ public class TiledObjectSyncComponent extends AbstractComponent implements Tiled
         if (transformInterpolator != null) {
             transformInterpolator.clear();
         }
-        lastSnapshotPointMillis = Long.MIN_VALUE;
+        resetPlayback();
+        poseTimestamp = 0;
+        lastStationaryObservation = 0;
+        motionResumedAt = 0;
         lastAuthorityPeer = null;
         if (despawnRequested || getComponentId() == null || getNetworkId() == null
                 || getNetworkId().signum() < 0) {

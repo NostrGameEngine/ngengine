@@ -44,6 +44,11 @@ import org.ngengine.world2d.tiled.core.entity.TiledObjectEntity;
 /** Synchronizes a transient player object and removes it after owner orphaning. */
 public class TiledPlayerSyncComponent extends TiledObjectSyncComponent {
     @Override
+    protected float getRemoteMotionSmoothingSeconds() {
+        return 0.055f;
+    }
+
+    @Override
     public void onTiledEntityInitialize(ComponentManager manager, TiledBase entry) {
         super.onTiledEntityInitialize(manager, entry);
         if (!(entry instanceof TiledObjectEntity)) {

@@ -384,7 +384,7 @@ public class TiledNetcodeSpawner implements NetcodeSpawner {
         } else {
             entity.setShape(ObjectShape.RECTANGLE);
         }
-        entity.setProperties(snapshot.getProperties() != null ? snapshot.getProperties() : java.util.Map.of());
+        entity.setProperties(TiledObjectSyncComponent.entityProperties(snapshot));
         applyTileFromSnapshot(entity, layer, snapshot, entityId);
         layer.add(entity);
         ensureObjectSyncComponent(entity, snapshot.getComponentId());
