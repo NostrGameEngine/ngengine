@@ -169,6 +169,24 @@ public class NGEAppSettings {
         }
     }
 
+    /**
+     * Apply explicit launcher settings after loading any user preferences and before creating the app.
+     * Each --nge-settings= argument contains a JSON object; later arguments take precedence.
+     * This does not save the overrides or flag a restart.
+     */
+    @SuppressWarnings("unchecked")
+    public void applyLaunchOverrides(String... args) {
+        if (args == null) return;
+        final String prefix = "--nge-settings=";
+        for (String arg : args) {
+            if (arg == null || !arg.startsWith(prefix)) continue;
+            Map<Object, Object> overrides = NGEPlatform.get().fromJSON(arg.substring(prefix.length()), Map.class);
+            if (overrides == null) throw new IllegalArgumentException("Expected an NGE settings object");
+            mergeConfig(overrides, getJmeAppSettings());
+            if (overrides.containsKey("appId")) appId = null;
+        }
+    }
+
     public void save(DataStore store) throws IOException{
         store.write("ngeapp-custom.config", new StringSavableWrapper(NGEPlatform.get().toJSON(this.getJmeAppSettings())));
         hasUnsavedChanges=false;
