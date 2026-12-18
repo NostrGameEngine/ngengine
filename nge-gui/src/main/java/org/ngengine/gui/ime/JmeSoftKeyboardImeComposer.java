@@ -50,6 +50,7 @@ import org.ngengine.gui.GuiContext;
 import com.jme3.input.Joystick;
 import com.jme3.input.InputManager;
 import com.jme3.system.JmeSystem;
+import com.jme3.system.Platform;
 
 /**
  * IME composer that asks the active JmeSystem backend to show the native software keyboard.
@@ -67,7 +68,8 @@ public class JmeSoftKeyboardImeComposer extends PhysicalKeyboardImeComposer {
     public void open(GuiContext ctx, Consumer<ImeCompositionEvent> listener, ImeCompositionEvent event,
             Function<Character, Character> inputFilter, Function<String, Float> getLineWidth) {
         super.open(ctx, listener, event, inputFilter, getLineWidth);
-        if (ctx.getInputDevice() instanceof Joystick) {
+        if (ctx.getInputDevice() instanceof Joystick
+                || (JmeSystem.getPlatform() == Platform.Web && JmeSystem.isMobileDevice())) {
             setSoftKeyboardVisible(true);
             softKeyboardVisible = true;
         }

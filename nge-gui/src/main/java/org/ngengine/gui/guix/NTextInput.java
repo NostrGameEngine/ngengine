@@ -70,7 +70,7 @@ public class NTextInput extends Container implements GuiUpdateListener {
     public static final String ELEMENT_ID = "advInputField";
     protected boolean show = false;
     protected TextField inputField;
-    protected String text;
+    protected String text = "";
     protected NIconButton showBtn;
     protected NIconButton copyBtn;
     protected NIconButton pasteBtn;
@@ -191,7 +191,9 @@ public class NTextInput extends Container implements GuiUpdateListener {
     }
 
     public void setIsSecretInput(boolean secret) {
+        if (this.secret == secret) return;
         this.secret = secret;
+        show = false;
         repaint();
     }
 
@@ -307,24 +309,35 @@ public class NTextInput extends Container implements GuiUpdateListener {
             labelComponent = new Label(label);
             addChild(labelComponent, BorderLayout.Position.North);
         }
-        if (inputField != null) inputField.removeFromParent();
-
-        inputField = !secret || show ? new TextField(text) : new PasswordField(text);
+        // Preserve the model and active IME when the eye toggles. A separate
+        // TextField would discard uncommitted input and lose mobile focus.
+        if (inputField == null || secret != (inputField instanceof PasswordField)) {
+            if (inputField != null) {
+                text = inputField.getText();
+                inputField.removeFromParent();
+            }
+            inputField = secret ? new PasswordField(text) : new TextField(text);
+            addChild(inputField, BorderLayout.Position.Center);
+        }
+        if (inputField instanceof PasswordField) {
+            PasswordField password = (PasswordField) inputField;
+            if (show) password.setOutputTransform(value -> value);
+            else password.setOutputCharacter(password.getOutputCharacter());
+        }
         inputField.setTextHAlignment(textHAlignment);
         inputField.setTextVAlignment(textVAlignment);
         inputField.setSingleLine(singleLine);
         if (preferredWidth != null) inputField.setPreferredWidth(preferredWidth);
-        addChild(inputField, BorderLayout.Position.Center);
 
+        if (showBtn != null) {
+            showBtn.removeFromParent();
+            showBtn = null;
+        }
         if (secret) {
-            if (showBtn != null) {
-                showBtn.removeFromParent();
-            }
             showBtn = new NIconButton(!show ? "org/ngengine/gui/icons/outline/eye.svg" : "org/ngengine/gui/icons/outline/eye-off.svg");
             showBtn.getControl(GuiControl.class).setFocusable(FocusTarget.FOCUS_POINTER);
             showBtn.addClickCommands(src -> {
                 show = !show;
-                getText();
                 repaint();
             });
             rightIconContainer.addChild(showBtn);
