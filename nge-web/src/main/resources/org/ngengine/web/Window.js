@@ -11,8 +11,14 @@ function supportsNativeSoftKeyboard(){
 
 function bindSoftKeyboard(canvas){
     let requested = false;
+    let pendingTap = false;
+    let touchActive = false;
+    let focusOnTouchEnd = false;
+    let trigger = null;
     let input = null;
     const sentinel = "\u200b";
+
+    const fieldTextWithoutSentinel = value => String(value).replace(sentinel, "");
 
     const ensureInput = () => {
         if (input) return input;
@@ -74,6 +80,9 @@ function bindSoftKeyboard(canvas){
             }
             const inputType = String(event.inputType || "");
             let data = event.data == null ? "" : String(event.data);
+            if (!data && inputType.startsWith("insert")) {
+                data = fieldTextWithoutSentinel(input.value);
+            }
             if (inputType === "insertLineBreak" || inputType === "insertParagraph") {
                 data = "\n";
             }
@@ -105,9 +114,53 @@ function bindSoftKeyboard(canvas){
         }
     };
 
+    const showTrigger = (show) => {
+        if (show && !trigger) {
+            trigger = document.createElement("button");
+            trigger.type = "button";
+            trigger.textContent = "⌨";
+            trigger.title = /^it\b/i.test(navigator.language || "") ? "Apri tastiera" : "Open keyboard";
+            trigger.setAttribute("aria-label", trigger.title);
+            trigger.style.cssText = "position:fixed;top:max(8px,env(safe-area-inset-top));right:max(12px,env(safe-area-inset-right));z-index:2147483647;min-width:48px;min-height:44px;background:#1a2534;color:white;border:1px solid #6d8aac;border-radius:8px;font:24px system-ui;touch-action:manipulation";
+            for (const event of ["mousedown", "mouseup"]) {
+                trigger.addEventListener(event, e => e.stopPropagation());
+            }
+            trigger.addEventListener("click", event => {
+                event.stopPropagation();
+                focusFromGesture();
+            });
+            document.body.appendChild(trigger);
+        }
+        if (trigger) trigger.hidden = !show;
+    };
+
+    const focusFromGesture = () => {
+        if (!requested) return;
+        // A preceding asynchronous focus could set activeElement without opening
+        // the iOS keyboard. Refocus inside this trusted gesture.
+        if (input && document.activeElement === input) input.blur();
+        if (focusInput()) {
+            pendingTap = false;
+            showTrigger(false);
+        }
+    };
+    canvas.addEventListener("touchstart", () => { touchActive = true; }, { passive: true });
+    canvas.addEventListener("touchcancel", () => {
+        touchActive = false;
+        focusOnTouchEnd = false;
+    }, { passive: true });
+    canvas.addEventListener("touchend", () => {
+        touchActive = false;
+        if (pendingTap && focusOnTouchEnd) focusFromGesture();
+        focusOnTouchEnd = false;
+    }, { passive: true });
+
     Binds.addEventListener("showSoftKeyboard", show => {
         requested = Boolean(show);
         if (!requested) {
+            pendingTap = false;
+            focusOnTouchEnd = false;
+            showTrigger(false);
             if (input && document.activeElement === input) input.blur();
             if (navigator.virtualKeyboard && typeof navigator.virtualKeyboard.hide === "function") {
                 const result = navigator.virtualKeyboard.hide();
@@ -115,9 +168,13 @@ function bindSoftKeyboard(canvas){
             }
             return true;
         }
-        const focused = focusInput();
-        if (!focused) requested = false;
-        return focused;
+        if (!supportsNativeSoftKeyboard()) return false;
+        // The game processes touch on its next frame. Its request can arrive after
+        // touchend; provide a real browser button for a fresh activation in that case.
+        pendingTap = true;
+        focusOnTouchEnd = touchActive;
+        showTrigger(true);
+        return true;
     });
 }
 
@@ -272,6 +329,32 @@ function bind(canvas, renderTarget){
     bindGamepads();
 }
 
+// A browser may refuse orientation locks outside fullscreen. Rotate the game
+// surface instead; the browser chrome and the device orientation stay untouched.
+const canvasLayouts = new WeakMap();
+function layoutCanvas(canvas, config, view) {
+    const nav = view.navigator || {};
+    const mobile = typeof nav.userAgentData?.mobile === "boolean" ? nav.userAgentData.mobile
+        : /Android|iPhone|iPad|iPod|IEMobile|Opera Mini|Mobile/i.test(nav.userAgent || "")
+          || (nav.platform === "MacIntel" && nav.maxTouchPoints > 1);
+    const requested = String(config.ScreenOrientation || "").toLowerCase();
+    const w = Math.max(1, Math.round(view.innerWidth));
+    const h = Math.max(1, Math.round(view.innerHeight));
+    const rotated = mobile && ((requested === "landscape" && w < h)
+        || (requested === "portrait" && w > h));
+    const width = rotated ? h : w;
+    const height = rotated ? w : h;
+    const previous = canvasLayouts.get(canvas);
+    if (previous && previous.rotated !== rotated) Binds.fireEvent("inputreset");
+    canvas.style.width = width + "px";
+    canvas.style.height = height + "px";
+    canvas.style.transformOrigin = rotated ? "0 0" : "";
+    canvas.style.transform = rotated ? "translateX(" + w + "px) rotate(90deg)" : "";
+    const layout = {width, height, rotated, logical: Number(config.DisplayScaleMode) > 0};
+    canvasLayouts.set(canvas, layout);
+    return layout;
+}
+
 function bindListeners(canvas,renderTarget){
     canvas.style.touchAction = "none";
     document.documentElement.style.overscrollBehavior = "none";
@@ -287,17 +370,25 @@ function bindListeners(canvas,renderTarget){
             if (inputEvent[key] !== undefined) event[key] = inputEvent[key];
         }
 
+        // All pointers, including changedTouches on release, use the same
+        // inverse transform and bottom-left origin as the game camera.
+        const layout = canvasLayouts.get(canvas);
+        const rotated = layout?.rotated;
+        const rect = canvas.getBoundingClientRect();
+        const width = layout?.logical ? layout.width : canvas.width;
+        const height = layout?.logical ? layout.height : canvas.height;
+        const sx = width / Math.max(1, rotated ? rect.height : rect.width);
+        const sy = height / Math.max(1, rotated ? rect.width : rect.height);
+        const mapX = p => Math.round((rotated ? p.clientY - rect.top : p.clientX - rect.left) * sx);
+        const mapY = p => Math.round(rotated ? (p.clientX - rect.left) * sy : height - (p.clientY - rect.top) * sy);
         const makeTouchesClonable = (tx)=>{
             const touches = [];
             for (let i = 0; i < tx.length; i++) {
                 const t = tx[i];
-                const rect = canvas.getBoundingClientRect();
-                const scaleX = canvas.width / rect.width;
-                const scaleY = canvas.height / rect.height;
                 touches.push({
                     identifier: t.identifier,
-                    clientX: Math.round((t.clientX - rect.left) * scaleX),
-                    clientY: Math.round(canvas.height - ((t.clientY - rect.top) * scaleY)),
+                    clientX: mapX(t),
+                    clientY: mapY(t),
                     screenX: t.screenX,
                     screenY: t.screenY,
                     force: t.force,
@@ -309,29 +400,14 @@ function bindListeners(canvas,renderTarget){
         event.targetTouches = inputEvent.targetTouches ? makeTouchesClonable(inputEvent.targetTouches) : [];
         event.changedTouches = inputEvent.changedTouches ? makeTouchesClonable(inputEvent.changedTouches) : [];
 
-        {
-            const rect = canvas.getBoundingClientRect();
-            const scaleX = canvas.width / rect.width;
-            const scaleY = canvas.height / rect.height;
-
-            if(event.movementY) {
-                event.movementY = -event.movementY * scaleY; 
-            } 
-
-            if(event.movementX){
-                event.movementX = event.movementX * scaleX;
-            }
+        if (event.movementX !== undefined || event.movementY !== undefined) {
+            const dx = event.movementX || 0, dy = event.movementY || 0;
+            event.movementX = (rotated ? dy : dx) * sx;
+            event.movementY = (rotated ? dx : -dy) * sy;
         }
-
-        if (event.clientX !== undefined) {
-            const rect = canvas.getBoundingClientRect();    
-            const scaleX = canvas.width / rect.width;    
-            event.clientX = Math.round((event.clientX - rect.left) * scaleX);
-        }
-        if (event.clientY !== undefined) {
-            const rect = canvas.getBoundingClientRect();
-            const scaleY = canvas.height / rect.height;
-            event.clientY = Math.round(canvas.height - ((event.clientY - rect.top) * scaleY));
+        if (event.clientX !== undefined && event.clientY !== undefined) {
+            event.clientX = mapX(inputEvent);
+            event.clientY = mapY(inputEvent);
         }
         if(event.deltaY !== undefined && event.deltaMode !== undefined) {
             const doc = window.document;
@@ -386,6 +462,9 @@ function bindListeners(canvas,renderTarget){
         event = prepareEvent(event);
         Binds.fireEvent("wheel", event);
     }, false);
+
+    // Cancel the browser menu on the game surface, without swallowing button events.
+    canvas.addEventListener('contextmenu', event => event.preventDefault());
 
     window.document.addEventListener('mousedown', (event) => {
         // event.preventDefault();
@@ -464,4 +543,4 @@ function bindListeners(canvas,renderTarget){
     }, false);
 }
 
-export default { bind, bindListeners };
+export default { bind, bindListeners, layoutCanvas };

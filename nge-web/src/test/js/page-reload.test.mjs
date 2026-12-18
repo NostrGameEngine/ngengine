@@ -18,7 +18,7 @@ test('window binding reloads the current page once for repeated restart requests
         URL
     });
     vm.runInContext(windowSource.replace(/^import .*;\n/m, '')
-        .replace('export default { bind, bindListeners };', 'globalThis.bind = bind;'), context);
+        .replace('export default', 'globalThis.hooks =') + '\nglobalThis.bind = hooks.bind;', context);
     context.bind({ addEventListener() {} }, {});
     const reload = listeners.get('reloadPage');
     assert.equal(typeof reload, 'function');

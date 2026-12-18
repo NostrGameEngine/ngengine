@@ -60,6 +60,7 @@ public class WebMouseInput implements MouseInput {
     private RawInputListener listener;
     private final WebJoyInput joyInput;
     private int xPos = 0, yPos = 0, wheelPos;
+    private double wheelFraction;
     private boolean undefinedPos = true;
     private boolean initialized = false;
     private boolean pointerLockRequested = false;
@@ -149,13 +150,15 @@ public class WebMouseInput implements MouseInput {
             // if (!(xPos >= 0 && yPos >= 0 && xPos <= canvas.getWidth() && yPos <= canvas.getHeight())) return;
 
             WheelEvent ev = (WheelEvent) evt;
-            float dX = 0;
-            float dY = 0;
-            double wheelDelta = ev.getDeltaY();
+            if (!isLocked()) updatePointerPosition((MouseEvent) evt);
+            // DOM deltas are positive downward; MouseMotionEvent is positive upward.
+            wheelFraction -= ev.getDeltaY();
+            int wheelDelta = (int) wheelFraction;
+            if (wheelDelta == 0) return;
+            wheelFraction -= wheelDelta;
             wheelPos += wheelDelta;
 
-            MouseMotionEvent mme = new MouseMotionEvent((int) xPos, (int) yPos, (int) dX, (int) dY,
-                    (int) wheelPos, (int) wheelDelta);
+            MouseMotionEvent mme = new MouseMotionEvent(xPos, yPos, 0, 0, wheelPos, wheelDelta);
             mme.setTime(getInputTimeNanos());
 
             mouseMotionEvents.add(mme);
@@ -231,6 +234,7 @@ public class WebMouseInput implements MouseInput {
     }
 
     private void releaseInputState() {
+        wheelFraction = 0;
         long time = getInputTimeNanos();
         VirtualKeyboard.getInstance().onPointerUp(0, xPos, yPos, time);
         if (joyInput != null) {

@@ -35,11 +35,38 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.jme3.input.JoystickButton;
+import com.jme3.input.virtual.VirtualJoystick;
+import com.jme3.system.AppSettings;
 import java.util.HashSet;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 class WebJoyInputTest {
+
+    @Test
+    void forwardsTouchesRelativeToTheLogicalSurfaceEvenAfterResize() throws ReflectiveOperationException {
+        AppSettings settings = new AppSettings(true);
+        settings.setResolution(844, 390);
+        WebJoyInput input = new WebJoyInput(settings);
+        // Avoid loadJoysticks() here: it also polls the native browser Gamepad API.
+        var field = WebJoyInput.class.getDeclaredField("virtualJoystick");
+        field.setAccessible(true);
+        field.set(input, new VirtualJoystick(null, input, 255) {
+            @Override
+            public boolean onNormalizedPointerDown(int pointer, float x, float y, long time) {
+                return pointer == 3 && x == .5f && y == .2f;
+            }
+
+            @Override
+            public boolean onNormalizedPointerMove(int pointer, float x, float y, long time) {
+                return pointer == 3 && x == .75f && y == .5f;
+            }
+        });
+        assertTrue(input.onPointerDown(3, 422, 78, 0));
+        assertTrue(input.onPointerMove(3, 633, 195, 1));
+        settings.setResolution(640, 360);
+        assertTrue(input.onPointerDown(3, 320, 72, 2));
+    }
 
     @Test
     void mapsTheBrowserStandardGamepadButtonsToJmeLogicalIds() {

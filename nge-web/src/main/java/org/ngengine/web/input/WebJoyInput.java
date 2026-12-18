@@ -179,16 +179,20 @@ public class WebJoyInput implements JoyInput {
         return currentJoysticks();
     }
 
+    // Window.js has already undone CSS rotation. Its input surface is the logical window,
+    // not the framebuffer or the (possibly relative-sized) camera drawing the controls.
     public boolean onPointerDown(int pointerId, float x, float y, long time) {
-        return virtualJoystick != null && virtualJoystick.onPointerDown(pointerId, x, y, time);
+        return virtualJoystick != null && settings.getWidth() > 0 && settings.getHeight() > 0
+                && virtualJoystick.onNormalizedPointerDown(pointerId, x / settings.getWidth(), y / settings.getHeight(), time);
     }
 
     public boolean onPointerMove(int pointerId, float x, float y, long time) {
-        return virtualJoystick != null && virtualJoystick.onPointerMove(pointerId, x, y, time);
+        return virtualJoystick != null && settings.getWidth() > 0 && settings.getHeight() > 0
+                && virtualJoystick.onNormalizedPointerMove(pointerId, x / settings.getWidth(), y / settings.getHeight(), time);
     }
 
     public boolean onPointerUp(int pointerId, float x, float y, long time) {
-        return virtualJoystick != null && virtualJoystick.onPointerUp(pointerId, x, y, time);
+        return virtualJoystick != null && virtualJoystick.onPointerUp(pointerId, time);
     }
 
     public boolean onPointerCancel(long time) {
