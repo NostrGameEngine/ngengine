@@ -9,7 +9,7 @@ const start = source.includes('const pendingFrameWaits') ? source.indexOf('const
 const waitSource = source.slice(start, source.indexOf('// export const fireEventAsync', start))
     .replaceAll('export const ', 'globalThis.');
 
-function fixture(nativeFrames = false, worker = false, messageChannel = true) {
+function fixture(nativeFrames = false, worker = false) {
     const listeners = new Set();
     const otherListeners = new Map();
     const timers = new Map();
@@ -32,12 +32,10 @@ function fixture(nativeFrames = false, worker = false, messageChannel = true) {
         setTimeout: (callback, delay) => { timers.set(++nextId, { callback, at: now + delay }); return nextId; },
         clearTimeout: id => timers.delete(id)
     });
-    if (messageChannel) {
-        context.MessageChannel = class {
-            port1 = {};
-            port2 = { postMessage: () => tasks.push(() => this.port1.onmessage()) };
-        };
-    }
+    context.MessageChannel = class {
+        port1 = {};
+        port2 = { postMessage: () => tasks.push(() => this.port1.onmessage()) };
+    };
     if (nativeFrames) {
         context.requestAnimationFrame = callback => {
             if (nativeFrames === 'unsupported') throw new Error('NotSupportedError');
@@ -90,61 +88,44 @@ test('native animation frames wake directly without a front-end event listener',
     assert.equal(wakes, 1);
 });
 
-test('cooperative waiters resume after the compositor, once per frame', () => {
-    const f = fixture(true, true);
-    const order = [];
-    for (let frame = 0; frame < 3; frame++) {
-        f.wait(() => order.push(`cooperative ${frame}`));
-        f.wait(() => order.push(`cooperative waiter ${frame}`));
-        f.tasks.push(() => order.push(`compositor ${frame}`));
-        assert.equal(f.frames.size, 1);
-        f.nativeFrame();
-        assert.equal(order.length, frame * 3);
-        assert.equal(f.frames.size, 0);
-        assert.equal(f.tasks.length, 2);
-        f.tasks.shift()();
-        f.tasks.shift()();
-        assert.deepEqual(order.slice(-3), [`compositor ${frame}`, `cooperative ${frame}`,
-            `cooperative waiter ${frame}`]);
-    }
-    f.advance(100);
-    assert.equal(f.tasks.length, 0);
-});
-
-test('a cooperative worker resumes directly in the scheduled task without a Promise', () => {
-    const f = fixture(true, true);
-    let wakes = 0;
-    const resume = () => { if (++wakes === 1) f.wait(resume); };
-    assert.equal(f.wait(resume), undefined);
-    f.nativeFrame();
-    assert.equal(wakes, 0);
-    f.tasks.shift()();
-    assert.equal(wakes, 1);
-    assert.equal(f.frames.size, 1);
-    f.nativeFrame();
-    f.tasks.shift()();
-    assert.equal(wakes, 2);
-});
-
-test('the worker watchdog schedules one wake and cancels the stalled native frame', () => {
+test('worker callbacks resume in the native frame without another task or Promise', () => {
     const f = fixture(true, true);
     const wakes = [];
-    f.wait(() => wakes.push(1));
+    assert.equal(f.wait(() => {
+        wakes.push(1);
+        f.wait(() => wakes.push(3));
+    }), undefined);
+    f.wait(() => wakes.push(2));
+    assert.equal(f.frames.size, 1);
+    f.nativeFrame();
+    assert.deepEqual(wakes, [1, 2]);
+    assert.equal(f.frames.size, 1);
+    f.nativeFrame();
     f.advance(100);
-    assert.equal(f.frames.size, 0);
-    assert.equal(f.tasks.length, 1);
-    f.tasks.shift()();
-    f.advance(100);
-    assert.deepEqual(wakes, [1]);
+    assert.deepEqual(wakes, [1, 2, 3]);
     assert.equal(f.tasks.length, 0);
 });
 
-test('outside a worker or without MessageChannel the wake remains direct', () => {
-    for (const f of [fixture(true), fixture(true, true, false)]) {
-        let woke = false;
-        f.wait(() => { woke = true; });
-        f.nativeFrame();
-        assert.equal(woke, true);
+test('the worker watchdog wakes once and cancels the stalled native frame', () => {
+    const f = fixture(true, true);
+    let wakes = 0;
+    f.wait(() => wakes++);
+    f.advance(100);
+    assert.equal(wakes, 1);
+    assert.equal(f.frames.size, 0);
+    f.nativeFrame();
+    f.advance(100);
+    assert.equal(wakes, 1);
+    assert.equal(f.tasks.length, 0);
+});
+
+test('workers without native animation frames resume directly on a render event', () => {
+    for (const nativeFrames of [false, 'unsupported']) {
+        const f = fixture(nativeFrames, true);
+        let wakes = 0;
+        f.wait(() => wakes++);
+        f.render();
+        assert.equal(wakes, 1);
         assert.equal(f.tasks.length, 0);
     }
 });
