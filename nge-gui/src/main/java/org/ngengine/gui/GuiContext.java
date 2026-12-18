@@ -419,6 +419,7 @@ public class GuiContext implements Closeable {
 
             for (CollisionResult cr : pickResults) {
                 Spatial hit = cr.getGeometry();
+                if (outsideClip(hit, (float) y * getLogicalScale())) continue;
 
                 while (hit != null && !NGEGui.isFocusable(hit, FocusTarget.FOCUS_POINTER)) {
                     hit = hit.getParent();
@@ -434,6 +435,16 @@ public class GuiContext implements Closeable {
 
         pickResults.clear();
         return bestHit;
+    }
+
+    private static boolean outsideClip(Spatial hit, float y) {
+        for (Spatial p = hit.getParent(); p != null; p = p.getParent()) {
+            if (p instanceof com.jme3.renderer.GuiClip) {
+                com.jme3.renderer.GuiClip clip = (com.jme3.renderer.GuiClip) p;
+                if (clip.isClipping() && (y < clip.clipBottom() || y > clip.clipTop())) return true;
+            }
+        }
+        return false;
     }
 
     private boolean isBetterPick(Spatial candidate, float candidateDistance, Spatial bestHit, float bestDistance, int bestDepth) {

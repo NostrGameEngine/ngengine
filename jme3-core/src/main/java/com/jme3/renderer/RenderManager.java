@@ -900,7 +900,39 @@ public class RenderManager {
             lightList = filteredLightList;
         }
 
+        if (geom.getQueueBucket() == Bucket.Gui && prevCam != null) {
+            for (Spatial p = geom.getParent(); p != null; p = p.getParent()) {
+                if (p instanceof GuiClip && ((GuiClip) p).isClipping()) {
+                    renderClippedGui(geom, lightList, p);
+                    return;
+                }
+            }
+        }
         renderGeometry(geom, lightList);
+    }
+
+    private void renderClippedGui(Geometry geom, LightList lights, Spatial parent) {
+        float bottom = 0, top = prevCam.getHeight();
+        for (Spatial p = parent; p != null; p = p.getParent()) {
+            if (p instanceof GuiClip && ((GuiClip) p).isClipping()) {
+                GuiClip clip = (GuiClip) p;
+                bottom = Math.max(bottom, clip.clipBottom());
+                top = Math.min(top, clip.clipTop());
+            }
+        }
+        if (top <= bottom) return;
+        int x = (int) (prevCam.getViewPortLeft() * prevViewportWidth);
+        int y = (int) (prevCam.getViewPortBottom() * prevViewportHeight);
+        int w = (int) (prevCam.getViewPortRight() * prevViewportWidth) - x;
+        int h = (int) (prevCam.getViewPortTop() * prevViewportHeight) - y;
+        float scale = (float) h / prevCam.getHeight();
+        int first = Math.round(bottom * scale);
+        renderer.setClipRect(x, y + first, w, Math.round(top * scale) - first);
+        try {
+            renderGeometry(geom, lights);
+        } finally {
+            renderer.setClipRect(x, y, w, h);
+        }
     }
 
     /**
