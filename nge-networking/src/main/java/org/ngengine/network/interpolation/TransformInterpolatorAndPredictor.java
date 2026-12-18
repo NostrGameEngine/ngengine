@@ -272,6 +272,24 @@ public final class TransformInterpolatorAndPredictor {
     }
 
     public SampleResult sample(long nowEpochMillis, Transform out) {
+        return sample(nowEpochMillis, interpolationDelayMillis, out);
+    }
+
+    public long getInterpolationDelayMillis() {
+        return interpolationDelayMillis;
+    }
+
+    /** Samples on the caller's playback timeline while retaining the configured lag limits. */
+    public SampleResult sample(long nowEpochMillis, long delayMillis, Transform out) {
+        return sample(nowEpochMillis, delayMillis, out, false, 0);
+    }
+
+    /**
+     * Samples the playback timeline, optionally bridging a bounded hole linearly.
+     * Beyond that limit, a caller can request the earlier pose rather than racing to the newest one.
+     */
+    public SampleResult sample(long nowEpochMillis, long delayMillis, Transform out,
+            boolean holdAcrossGap, long maxLinearBridgeMillis) {
         if (out == null) {
             throw new IllegalArgumentException("out cannot be null");
         }
@@ -280,13 +298,13 @@ public final class TransformInterpolatorAndPredictor {
             wasLagging = true;
             return new SampleResult(
                     Status.EMPTY,
-                    Instant.ofEpochMilli(nowEpochMillis - interpolationDelayMillis),
+                    Instant.ofEpochMilli(nowEpochMillis - delayMillis),
                     0,
                     0L
             );
         }
 
-        final long targetMillis = nowEpochMillis - interpolationDelayMillis;
+        final long targetMillis = nowEpochMillis - delayMillis;
 
         // Trim using whichever is newer: current time or newest point.
         trimStorage(Math.max(nowEpochMillis, points.get(points.size() - 1).epochMillis));
@@ -319,7 +337,24 @@ public final class TransformInterpolatorAndPredictor {
             TimedPoint right = points.get(rightIndex);
 
             long gap = right.epochMillis - left.epochMillis;
+            if (gap > maxGapBeforeLagMillis && gap <= maxLinearBridgeMillis) {
+                float u = normalizedTime(left.epochMillis, right.epochMillis, targetMillis);
+                copyTransform(left.transform, out);
+                out.getTranslation().interpolateLocal(right.transform.getTranslation(), u);
+                out.getScale().interpolateLocal(right.transform.getScale(), u);
+                scratchQuatA.set(right.transform.getRotation());
+                out.getRotation().slerp(scratchQuatA, u);
+                updateLastSampled(out);
+                wasLagging = false;
+                return new SampleResult(Status.OK_INTERPOLATED, Instant.ofEpochMilli(targetMillis), points.size(), 0L);
+            }
             if (gap <= 0L || gap > maxGapBeforeLagMillis) {
+                if (holdAcrossGap) {
+                    copyTransform(left.transform, out);
+                    updateLastSampled(out);
+                    wasLagging = false;
+                    return new SampleResult(Status.OK_INTERPOLATED, Instant.ofEpochMilli(targetMillis), points.size(), 0L);
+                }
                 wasLagging = true;
                 return new SampleResult(
                         Status.LAG,
@@ -505,10 +540,16 @@ public final class TransformInterpolatorAndPredictor {
             out.set(p1).interpolateLocal(p2, u);
             return;
         } else {
+            // Damp the curvature relative to the segment velocity, not the velocity itself.
+            // Scaling the whole tangent makes even constant-speed motion brake at every snapshot.
             float tangentScale1 = tension * (dt21 / dt20);
             float tangentScale2 = tension * (dt21 / dt31);
-            tangent1Scratch.set(p2).subtractLocal(p0).multLocal(tangentScale1);
-            tangent2Scratch.set(p3).subtractLocal(p1).multLocal(tangentScale2);
+            float linearWeight = 1f - tension;
+            float dx = (p2.x - p1.x) * linearWeight;
+            float dy = (p2.y - p1.y) * linearWeight;
+            float dz = (p2.z - p1.z) * linearWeight;
+            tangent1Scratch.set(p2).subtractLocal(p0).multLocal(tangentScale1).addLocal(dx, dy, dz);
+            tangent2Scratch.set(p3).subtractLocal(p1).multLocal(tangentScale2).addLocal(dx, dy, dz);
         }
 
         float u2 = u * u;

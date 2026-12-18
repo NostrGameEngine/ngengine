@@ -1,8 +1,8 @@
 package org.ngengine.network.interpolation;
 
 
-import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.jme3.math.FastMath;
 import com.jme3.math.Quaternion;
@@ -16,7 +16,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
 import org.ngengine.network.interpolation.TransformInterpolatorAndPredictor.SampleResult;
 import org.ngengine.network.interpolation.TransformInterpolatorAndPredictor.Status;
 
@@ -48,6 +48,26 @@ public class TransformInterpolatorAndPredictorTest {
                 1_000_000f,
                 1_000_000f
         );
+    }
+
+    @Test
+    public void constantVelocityDoesNotBrakeAtSnapshotBoundaries() {
+        TransformInterpolatorAndPredictor predictor = new TransformInterpolatorAndPredictor(
+            Duration.ZERO, Duration.ofSeconds(3), Duration.ofMillis(100), Duration.ofSeconds(1),
+            64, 0.35f, 0f, 0f);
+        long origin = 10_000;
+        for (long offset : new long[]{0, 60, 170, 239, 370, 453}) {
+            Transform pose = new Transform();
+            pose.getTranslation().set(0.25f * offset, -0.5f * offset, 0f);
+            predictor.addTransformPoint(origin + offset, pose);
+        }
+
+        Transform out = new Transform();
+        for (long offset = 60; offset <= 380; offset += 7) {
+            assertEquals(Status.OK_INTERPOLATED, predictor.sample(origin + offset, out).status);
+            assertEquals(0.25f * offset, out.getTranslation().x, 0.001f);
+            assertEquals(-0.5f * offset, out.getTranslation().y, 0.001f);
+        }
     }
 
     @Test
@@ -536,8 +556,8 @@ public class TransformInterpolatorAndPredictorTest {
         for (long t = 400; t <= 1800; t += 40) {
             SampleResult result = ip.sample(BASE.plusMillis(t), out);
             assertTrue(result.status == Status.OK_INTERPOLATED || result.status == Status.OK_EXTRAPOLATED);
-            assertTrue("X went backwards at t=" + t, out.getTranslation().x >= previousX - 1e-4f);
-            assertTrue("Unexpected recovered state in healthy stream", result.status != Status.RECOVERED_WITH_SNAP);
+            assertTrue(out.getTranslation().x >= previousX - 1e-4f, "X went backwards at t=" + t);
+            assertTrue(result.status != Status.RECOVERED_WITH_SNAP, "Unexpected recovered state in healthy stream");
             previousX = out.getTranslation().x;
         }
     }
@@ -608,7 +628,7 @@ public class TransformInterpolatorAndPredictorTest {
         Quaternion e = expected.clone().normalizeLocal();
         Quaternion a = actual.clone().normalizeLocal();
         float dot = Math.abs(e.dot(a));
-        assertTrue("Quaternion similarity too low: " + dot, 1f - dot <= eps);
+        assertTrue(1f - dot <= eps, "Quaternion similarity too low: " + dot);
     }
 
     private static float normalizeDegrees(float degrees) {

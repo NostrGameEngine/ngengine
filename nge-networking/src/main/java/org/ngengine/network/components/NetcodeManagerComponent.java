@@ -96,7 +96,7 @@ public class NetcodeManagerComponent extends AbstractComponent implements LogicF
         }
     }
 
-    private final @Nullable NostrSigner signer;
+    private @Nullable NostrSigner signer;
     private @Nullable String turnServer;
     private Duration p2pAttemptTimeout = P2PConnection.DEFAULT_P2P_ATTEMPT_TIMEOUT;
     private LobbyManager lobbyManager;
@@ -371,19 +371,41 @@ public class NetcodeManagerComponent extends AbstractComponent implements LogicF
         networkOrphanGracePeriod = gracePeriod;
     }
 
-    @Override
-    protected void onEnable(ComponentManager mng, boolean firstTime) {
+    /** Change the signer used for future lobbies, never the identity of a running connection. */
+    public void setIdleSigner(NostrSigner nextSigner) {
+        Objects.requireNonNull(nextSigner, "signer");
+        if (connection != null) {
+            throw new IllegalStateException("Cannot change signer while a lobby is connected");
+        }
+        if (signer == nextSigner) return;
+        ComponentManager manager = getComponentManager();
+        if (lobbyManager != null && manager != null) {
+            LobbyManager replacement = createLobbyManager(manager, nextSigner);
+            LobbyManager previous = lobbyManager;
+            lobbyManager = replacement;
+            signer = nextSigner;
+            invalidateLocalPeerPublicKey();
+            previous.close();
+        } else {
+            signer = nextSigner;
+        }
+    }
+
+    private LobbyManager createLobbyManager(ComponentManager mng, NostrSigner activeSigner) {
         NostrPublicKey appId = mng.getSettings().getAppId();
         Number version = mng.getSettings().getNumber("VersionCode", 0);
         RelayList relays = mng.getSettings().getNostrRelays();
-        Runner runner = mng.getRunner();
-        NostrSigner s = this.signer != null ? this.signer : new NostrKeyPairSigner(new NostrKeyPair());
-        lobbyManager = new LobbyManager(relays.get("lobby"), s, appId.asHex(), version.intValue(), runner);
-        lobbyManager.setP2pAttemptTimeout(p2pAttemptTimeout);
-        if (turnServer != null && !turnServer.isEmpty()) {
-            lobbyManager.setTurnServer(turnServer);
-        }
+        LobbyManager manager = new LobbyManager(
+            relays.get("lobby"), activeSigner, appId.asHex(), version.intValue(), mng.getRunner());
+        manager.setP2pAttemptTimeout(p2pAttemptTimeout);
+        if (turnServer != null && !turnServer.isEmpty()) manager.setTurnServer(turnServer);
+        return manager;
+    }
 
+    @Override
+    protected void onEnable(ComponentManager mng, boolean firstTime) {
+        NostrSigner active = signer != null ? signer : new NostrKeyPairSigner(new NostrKeyPair());
+        lobbyManager = createLobbyManager(mng, active);
     }
 
     @Override
