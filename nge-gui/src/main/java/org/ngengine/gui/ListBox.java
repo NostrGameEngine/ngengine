@@ -60,7 +60,7 @@ import org.ngengine.gui.style.*;
  *
  *  @author    Paul Speed
  */
-public class ListBox<T> extends Panel  {
+public class ListBox<T> extends Panel implements com.jme3.renderer.GuiClip {
  
     static Logger log = Logger.getLogger(ListBox.class.getName());
     
@@ -99,6 +99,84 @@ public class ListBox<T> extends Panel  {
     private RangedValueModel baseIndex;  // upside down actually
     private VersionedReference<Double> indexRef;
     private int maxIndex;
+    private java.util.function.ToDoubleFunction<T> rowHeight;
+    private float[] rowEdges;
+    private float viewportHeight;
+    private float targetOffset;
+    private float displayedOffset;
+
+    private boolean navigateRowContents;
+
+    /** Keep focus on the controls in each row rather than on the row container. */
+    public void setNavigateRowContents(boolean enabled) {
+        navigateRowContents = enabled;
+        applyFocusMask(this);
+        for (Spatial child : grid.getChildren()) {
+            applyFocusMask(child);
+        }
+    }
+
+    private void applyFocusMask(Spatial target) {
+        GuiControl control = target.getControl(GuiControl.class);
+        if (control != null) {
+            control.setFocusable(navigateRowContents
+                    ? FocusTarget.FOCUS_POINTER : FocusTarget.FOCUS_ALL);
+        }
+    }
+
+    private Spatial findRowControl(Spatial target) {
+        if (NGEGui.isFocusable(target, FocusTarget.FOCUS_NAVIGATION)) {
+            return target;
+        }
+        if (target instanceof Node) {
+            Node node = (Node) target;
+            for (Spatial child : node.getChildren()) {
+                Spatial found = findRowControl(child);
+                if (found != null) return found;
+            }
+        }
+        return null;
+    }
+
+
+    /** Opt in to continuous scrolling. Heights include gaps and use logical GUI units. */
+    public void setContinuousScroll(float height, java.util.function.ToDoubleFunction<T> measure) {
+        if (!(height > 0) || !Float.isFinite(height)) throw new IllegalArgumentException("Invalid list height");
+        viewportHeight = height;
+        rowHeight = Objects.requireNonNull(measure);
+        setVariableCellHeights(true);
+        resetModelRange();
+    }
+
+    @Override public boolean isClipping() { return rowHeight != null; }
+    @Override public float clipTop() { return grid.getWorldTranslation().y; }
+    @Override public float clipBottom() { return clipTop() - viewportHeight * grid.getWorldScale().y; }
+
+    public float getScrollOffset() { return targetOffset; }
+    public float getMaxScrollOffset() { return (float) baseIndex.getMaximum(); }
+
+    public void setScrollOffset(float offset) {
+        if (!isClipping()) return;
+        baseIndex.setValue(baseIndex.getMaximum() - offset);
+        targetOffset = (float) (baseIndex.getMaximum() - baseIndex.getValue());
+        displayOffset(targetOffset);
+    }
+
+    private void displayOffset(float offset) {
+        displayedOffset = offset;
+        int index = java.util.Arrays.binarySearch(rowEdges, offset);
+        int first = index >= 0 ? index : Math.max(0, -index - 2);
+        int end = first;
+        while (end < model.size() && rowEdges[end] < offset + viewportHeight) end++;
+        grid.showWindow(first, Math.max(1, end - first), offset - rowEdges[first]);
+        refreshSelector();
+    }
+
+    public void scrollWheel(int delta) {
+        if (!isClipping()) return;
+        double steps = Math.min(3, Math.abs((double) delta) / 120);
+        baseIndex.setValue(baseIndex.getValue() + Math.copySign(steps * slider.getDelta(), delta));
+    }
     private float touchScrollSlop = 8f;
     private boolean autoHideScrollBar = true;
     private Predicate<? super T> selectableItemPredicate = item -> true;
@@ -208,7 +286,13 @@ public class ListBox<T> extends Panel  {
  
         boolean indexUpdate = indexRef.update();
         boolean selectionUpdate = selectionRef.update();         
-        if( indexUpdate ) {
+        if (isClipping()) {
+            targetOffset = (float) (baseIndex.getMaximum() - baseIndex.getValue());
+            if (targetOffset != displayedOffset) {
+                float residual = (targetOffset - displayedOffset) * (float) Math.exp(-24 * Math.max(0, tpf));
+                displayOffset(Math.abs(residual) < viewportHeight * .0003f ? targetOffset : targetOffset - residual);
+            }
+        } else if( indexUpdate ) {
             int index = snapToVisibleIndex(maxIndex - baseIndex.getValue());
             double snappedValue = maxIndex - index;
             if (Math.abs(baseIndex.getValue() - snappedValue) > 0.0001) {
@@ -260,7 +344,8 @@ public class ListBox<T> extends Panel  {
         grid.setLocation(0,0);
         grid.setModel(new GridModelDelegate());  // need a new one for a new version
         resetModelRange();
-        baseIndex.setValue(maxIndex);
+        if (isClipping()) setScrollOffset(0);
+        else baseIndex.setValue(maxIndex);
         refreshSelector();    
     }        
 
@@ -516,6 +601,21 @@ public class ListBox<T> extends Panel  {
 
     protected void resetModelRange() {    
         int count = model == null ? 0 : model.size();
+        if (isClipping()) {
+            rowEdges = new float[count + 1];
+            for (int i = 0; i < count; i++) {
+                float height = (float) rowHeight.applyAsDouble(model.get(i));
+                if (!(height > 0) || !Float.isFinite(height)) throw new IllegalArgumentException("Invalid row height");
+                rowEdges[i + 1] = rowEdges[i] + height;
+            }
+            float range = Math.max(0, rowEdges[count] - viewportHeight);
+            maxIndex = range > 0 ? count - 1 : 0;
+            baseIndex.setMaximum(range);
+            slider.setDelta(viewportHeight * .4f);
+            setScrollOffset(targetOffset);
+            updateScrollBarVisibility();
+            return;
+        }
         int visible = grid.getVisibleRows();
         maxIndex = Math.max(0, count - visible);
         
@@ -534,7 +634,7 @@ public class ListBox<T> extends Panel  {
         if (layout == null || slider == null) {
             return;
         }
-        boolean shouldShow = !autoHideScrollBar || maxIndex > 0;
+        boolean shouldShow = !autoHideScrollBar || baseIndex.getMaximum() > 0;
         boolean isShown = layout.getChild(BorderLayout.Position.East) == slider;
         if (shouldShow && !isShown) {
             layout.addChild(BorderLayout.Position.East, slider);
@@ -566,7 +666,8 @@ public class ListBox<T> extends Panel  {
             if (cell!=null) cell.addFocusListener(listener);
             if(existing!=null) existing.removeFocusListener(listener);    
 
-        }         
+        }
+        if (navigateRowContents && cell != null) applyFocusMask(cell);
         return cell;
     }
 
@@ -624,10 +725,7 @@ public class ListBox<T> extends Panel  {
         public void focusGained(Spatial target) {
             entered = true;
             for(Spatial c : grid.getChildren()){
-                GuiControl gc = c.getControl(GuiControl.class);
-                if (gc != null) {
-                    gc.setFocusable(true);
-                }
+                applyFocusMask(c);
             }
             lastTarget = target;
             int cell = findCell(target);
@@ -666,6 +764,12 @@ public class ListBox<T> extends Panel  {
             }
             if (local.x < 0f || local.x > size.x || local.y > 0f || -local.y > size.y) {
                 return -1;
+            }
+            if (isClipping()) {
+                float at = displayedOffset - local.y;
+                int index = java.util.Arrays.binarySearch(rowEdges, at);
+                int item = index < 0 ? -index - 2 : index;
+                return item >= 0 && item < model.size() ? item : -1;
             }
             int rows = Math.max(1, grid.getVisibleRows());
             int visibleRow = Math.min(rows - 1, (int)Math.floor((-local.y / size.y) * rows));
@@ -727,15 +831,21 @@ public class ListBox<T> extends Panel  {
 
         @Override
         public void focusDrag(Spatial target, float x, float y) {
-            if (!dragActive || maxIndex <= 0) {
+            if (!dragActive || baseIndex.getMaximum() <= 0) {
                 return;
             }
             float dy = y - dragLastY;
             dragLastY = y;
-            if (!dragMoved && Math.abs(y - dragStartY) < touchScrollSlop) {
+            GuiContext context = NGEGui.get(ListBox.this);
+            float threshold = context == null ? touchScrollSlop : context.toGuiDistance(touchScrollSlop);
+            if (!dragMoved && Math.abs(y - dragStartY) < threshold) {
                 return;
             }
             dragMoved = true;
+            if (isClipping()) {
+                setScrollOffset(displayedOffset + dy);
+                return;
+            }
             dragRemainderY += dy;
 
             float rowHeight = getTouchScrollRowHeight();
@@ -757,6 +867,19 @@ public class ListBox<T> extends Panel  {
 
             int cell = findCell(lastTarget);
             if (cell < 0) return true;
+
+            // Continuous lists keep partial rows mounted for smooth pointer scrolling.
+            // Move by item, not by mounted-row geometry, so a partially visible Buy
+            // button is brought into view before it receives controller focus.
+            if (navigateRowContents && isClipping()) {
+                int step = dir == TraversalDirection.Down ? 1 : dir == TraversalDirection.Up ? -1 : 0;
+                int next = cell + step;
+                if (step != 0 && next >= 0 && next < model.size()) {
+                    return !selectVisibleCell(next, step);
+                }
+                return true;
+            }
+
             int visibleCells = Math.min(model.size() - 1, grid.getRow() + grid.getVisibleRows() -1);
             
             boolean isLastVisible = visibleCells == cell;
@@ -776,15 +899,15 @@ public class ListBox<T> extends Panel  {
             return true;
         }
 
-        private void selectVisibleCell(int cell, int direction) {
+        private boolean selectVisibleCell(int cell, int direction) {
             if (model == null || model.isEmpty()) {
-                return;
+                return false;
             }
             int selected = Math.max(0, Math.min(model.size() - 1, cell));
             while (!isSelectableIndex(selected)) {
                 selected += direction;
                 if (selected < 0 || selected >= model.size()) {
-                    return;
+                    return false;
                 }
             }
             int firstVisible = grid.getRow();
@@ -794,16 +917,25 @@ public class ListBox<T> extends Panel  {
             } else if (selected >= firstVisible + visibleRows) {
                 firstVisible = selected - visibleRows + 1;
             }
-            firstVisible = Math.max(0, Math.min(maxIndex, firstVisible));
-            baseIndex.setValue(maxIndex - firstVisible);
-            grid.setRow(firstVisible);
+            if (isClipping()) {
+                setScrollOffset(Math.max(rowEdges[selected + 1] - viewportHeight,
+                        Math.min(displayedOffset, rowEdges[selected])));
+            } else {
+                firstVisible = Math.max(0, Math.min(maxIndex, firstVisible));
+                baseIndex.setValue(maxIndex - firstVisible);
+                grid.setRow(firstVisible);
+            }
             selection.setSelection(selected);
             Panel selectedCell = grid.getCell(selected, 0);
             if (selectedCell != null) {
-                lastTarget = selectedCell;
-                focusOverride = selectedCell;
+                Spatial target = navigateRowContents ? findRowControl(selectedCell) : selectedCell;
+                if (target != null) {
+                    lastTarget = target;
+                    focusOverride = target;
+                }
             }
             refreshSelector();
+            return focusOverride != null;
         }
 
         private void activateCell(int cell) {

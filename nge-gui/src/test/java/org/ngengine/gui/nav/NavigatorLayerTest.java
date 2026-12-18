@@ -80,13 +80,16 @@ import java.util.stream.Collectors;
 import java.net.URL;
 import java.nio.ByteBuffer;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.RegisterExtension;
 import org.ngengine.gui.Axis;
 import org.ngengine.gui.Button;
 import org.ngengine.gui.DefaultRangedValueModel;
 import org.ngengine.gui.GridPanel;
 import org.ngengine.gui.GuiContext;
+import org.ngengine.gui.GuiStyleScope;
 import org.ngengine.gui.ListBox;
 import org.ngengine.gui.NGEGui;
+import org.ngengine.gui.NGEStyle;
 import org.ngengine.gui.Panel;
 import org.ngengine.gui.Slider;
 import org.ngengine.gui.core.GuiControl;
@@ -102,6 +105,9 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class NavigatorLayerTest {
+
+    @RegisterExtension
+    final GuiStyleScope styleScope = new GuiStyleScope();
 
     @Test
     public void autofocusSelectsTopLeftFocusableElementAndActionsIt() {
@@ -128,6 +134,27 @@ public class NavigatorLayerTest {
             "action:topLeft:true",
             "action:topLeft:false"
         ), events);
+    }
+
+    @Test
+    public void releaseDoesNotConfirmAControlThatDidNotReceiveThePress() {
+        Node root = new Node("root");
+        Node selector = focusable("selector", 5f, 20f);
+        Node option = focusable("option", 5f, 10f);
+        List<String> events = new ArrayList<>();
+        addRecorder(option, events);
+        root.attachChild(selector);
+        root.attachChild(option);
+        NavigatorLayer layer = new NavigatorLayer(root, null, null);
+        layer.setEnabled(true);
+        layer.focus(selector);
+        layer.action(true);
+        layer.focus(option);
+        layer.action(false);
+        assertEquals(List.of("gained:option"), events);
+        layer.action(true);
+        layer.action(false);
+        assertEquals(List.of("gained:option", "action:option:true", "action:option:false"), events);
     }
 
     @Test
@@ -600,8 +627,9 @@ public class NavigatorLayerTest {
         guiNode.setQueueBucket(Bucket.Gui);
         guiNode.setLocalScale(NWindowManagerComponent.RELATIVE_CAMERA_SCALE);
         vp.attachScene(guiNode);
-        NGEGui.register(vp, true);
-        NGEGui.get(vp).setInputCoordinateSize(1280f, 720f);
+        GuiContext context = NGEGui.register(vp, true);
+        context.setInputCoordinateSize(1280f, 720f);
+        NGEStyle.installAndUse(context.getLogicalWidth(), context.getLogicalHeight());
 
         Node root = new Node("root");
         DefaultRangedValueModel model = new DefaultRangedValueModel(0, 100, 50);

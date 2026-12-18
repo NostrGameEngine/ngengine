@@ -62,6 +62,17 @@ import org.ngengine.gui.core.GuiLayout;
 public class SpringGridLayout extends AbstractGuiComponent
                               implements GuiLayout, Cloneable {
     private GuiControl parent;
+    private float scrollOffset;
+
+    /** Translate rows without invalidating the size of the surrounding window. */
+    public void setScrollOffset(float offset) {
+        if (scrollOffset == offset) return;
+        float change = offset - scrollOffset;
+        scrollOffset = offset;
+        for (Entry entry : lookup.values()) {
+            entry.child.move(0, change, 0);
+        }
+    }
     private Axis mainAxis;
     private Axis minorAxis;
     private Axis altAxis;
@@ -335,6 +346,7 @@ public class SpringGridLayout extends AbstractGuiComponent
             addMinor(childOffsetScratch, colOffsets[e.col]);
             childOffsetScratch.y *= -1;
             childTranslationScratch.set(pos).addLocal(childOffsetScratch);
+            childTranslationScratch.y += scrollOffset;
             e.setTranslation(childTranslationScratch);
 
             childSizeScratch.set(size);

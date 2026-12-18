@@ -116,6 +116,33 @@ public class GridPanel extends Panel {
         return row;
     }
 
+    void showWindow(int first, int count, float offset) {
+        if (first != row || visibleRows != count) {
+            // Preserve overlapping rows. Rebuilding the whole viewport at a
+            // boundary would reload every visible card, icon and text layout.
+            Panel[] keep = new Panel[count * visibleColumns];
+            for (int i = 0; i < count; i++) {
+                for (int j = 0; j < visibleColumns; j++) {
+                    keep[i * visibleColumns + j] = getCell(first + i, column + j);
+                }
+            }
+            layout.clearChildren();
+            row = first;
+            visibleRows = count;
+            for (int i = 0; i < count && first + i < model.getRowCount(); i++) {
+                for (int j = 0; j < visibleColumns && column + j < model.getColumnCount(); j++) {
+                    Panel child = keep[i * visibleColumns + j];
+                    if (child == null) {
+                        child = model.getCell(first + i, column + j, null);
+                        if (child != null && alpha != null && alpha != 1) child.setAlpha(alpha);
+                    }
+                    layout.addChild(i, j, child);
+                }
+            }
+        }
+        layout.setScrollOffset(offset);
+    }
+
     public void setColumn( int column ) {
         setLocation(row, column);
     }

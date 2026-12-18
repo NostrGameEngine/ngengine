@@ -75,6 +75,7 @@ final class NavigatorLayer implements Closeable {
 
     private boolean enabled;
     private Spatial focus;
+    private Spatial pressedTarget;
     private int focusMask = FocusTarget.FOCUS_NAVIGATION;
     private List<Spatial> focusHierarchy = Collections.emptyList();
     private final boolean navigationLayer;
@@ -188,7 +189,12 @@ final class NavigatorLayer implements Closeable {
             return;
         }
         updateFocus(true);
-        if (focus == null) {
+        Spatial target = focus;
+        Spatial original = pressedTarget;
+        pressedTarget = null;
+        // A press that opens a popup changes navigation layers. Its release
+        // belongs to the old target, not the newly focused popup option.
+        if (target == null || (!pressed && original != target)) {
             return;
         }
 
@@ -196,8 +202,9 @@ final class NavigatorLayer implements Closeable {
             return;
         }
 
-        FocusTarget t = NGEGui.findFocusTarget(focus);
-        if (t != null) {
+        FocusTarget t = NGEGui.findFocusTarget(target);
+        if (t != null && target == focus) {
+            if (pressed) pressedTarget = target;
             t.focusAction(pressed);
         }
 
@@ -280,6 +287,7 @@ final class NavigatorLayer implements Closeable {
         }
 
         rememberCurrentFocus();
+        pressedTarget = null;
         focus = requested;
         focusMask = requestedFocusMask;
         updateFocusHierarchy();
@@ -371,6 +379,7 @@ final class NavigatorLayer implements Closeable {
     }
 
     private void clearFocus(boolean popHistory) {
+        pressedTarget = null;
         if (focus == null) {
             return;
         }

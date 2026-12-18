@@ -30,6 +30,14 @@ final class TouchListDrag {
         return rows;
     }
 
+    float moveDistance(double x, double y) {
+        if (!dragged && Math.hypot(x - startX, y - startY) <= slop) return 0;
+        dragged = true;
+        float distance = (float) (y - scrollY);
+        scrollY = y;
+        return distance;
+    }
+
     boolean isDragged() {
         return dragged;
     }

@@ -685,7 +685,9 @@ public class DefaultNavigatorInputHandler implements NavigatorInputHandler {
         }
 
         if (event.getDeltaWheel() != 0) {
-            navigator.scroll(event.getDeltaWheel() < 0 ? ScrollDirection.Down : ScrollDirection.Up, 1);
+            ListBox<?> list = findTouchedList(picked != null ? picked : state.pick(cursorX, cursorY));
+            if (list != null && list.isClipping()) list.scrollWheel(event.getDeltaWheel());
+            else navigator.scroll(event.getDeltaWheel() < 0 ? ScrollDirection.Down : ScrollDirection.Up, 1);
         }
 
         lastCursorMotionEvent = event;
@@ -789,8 +791,13 @@ public class DefaultNavigatorInputHandler implements NavigatorInputHandler {
             if (touchList != null && touchList.getParent() != null) {
                 scrollTouchedList(x, y);
             } else if (pointerActionPressed) {
+                // Match mouse capture: moving outside a narrow thumb must not send
+                // focusLost and disarm the drag. Re-pick on release instead.
                 pointerDragged(x, y);
-                updatePointerFocusAt(state, navigator, x, y);
+                if (!(pointerActionTarget instanceof Slider)
+                        && !(pointerActionTarget != null && pointerActionTarget.getParent() instanceof Slider)) {
+                    updatePointerFocusAt(state, navigator, x, y);
+                }
             }
             consume(event);
         }
@@ -811,6 +818,11 @@ public class DefaultNavigatorInputHandler implements NavigatorInputHandler {
     }
 
     private void scrollTouchedList(double x, double y) {
+        if (touchList.isClipping()) {
+            float delta = touchListDrag.moveDistance(x, y);
+            if (delta != 0) touchList.setScrollOffset(touchList.getScrollOffset() + delta);
+            return;
+        }
         int rows = touchListDrag.move(x, y);
         if (rows != 0) {
             touchList.scrollRows(rows);
@@ -826,7 +838,7 @@ public class DefaultNavigatorInputHandler implements NavigatorInputHandler {
 
     private void navigateOrAdjustSlider(Navigator navigator, TraversalDirection dir, InputEvent<?> event) {
         Spatial focus = navigator.getFocus();
-        if (focus instanceof Slider) {
+        if (focus instanceof Slider && NGEGui.isFocusable(focus, FocusTarget.FOCUS_NAVIGATION)) {
             Slider slider = (Slider) focus;
             ScrollDirection scroll = null;
             if (slider.getAxis() == Axis.X) {

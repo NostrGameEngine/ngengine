@@ -8,6 +8,16 @@ import org.junit.jupiter.api.Test;
 
 public class TouchListDragTest {
     @Test
+    void continuousDragTracksSubRowMovementWithoutTurningItIntoATap() {
+        TouchListDrag drag = new TouchListDrag(.5, .35, .02, .2);
+        assertEquals(0f, drag.moveDistance(.5, .36));
+        assertFalse(drag.isDragged());
+        assertEquals(.04f, drag.moveDistance(.5, .39), .00001f);
+        assertTrue(drag.isDragged());
+        assertEquals(-.01f, drag.moveDistance(.5, .38), .00001f);
+    }
+
+    @Test
     public void swipesScrollRowsInRelativeGuiCoordinates() {
         TouchListDrag drag = new TouchListDrag(.5, .35, .02, .2);
         assertEquals(0, drag.move(.51, .36));

@@ -15,6 +15,36 @@ import org.ngengine.gui.core.VersionedReference;
 public class SelectorTest {
 
     @Test
+    void continuousScrollIncludesPartialRowsAndClampsAfterReplacement() {
+        HeadlessGuiTestSupport.initialize();
+        ListBox<String> list = new ListBox<>(new VersionedList<>(List.of("One", "Two", "Three")));
+        list.setContinuousScroll(250f, row -> 100);
+        assertEquals(3, list.getVisibleItems());
+        assertEquals(50f, list.getMaxScrollOffset());
+        list.setScrollOffset(99);
+        assertEquals(50f, list.getScrollOffset());
+        list.setModel(new VersionedList<>(List.of("Only")));
+        assertEquals(0f, list.getScrollOffset());
+        assertEquals(1, list.getVisibleItems());
+    }
+
+    @Test
+    void wheelScrollMovesWithinAVariableHeightRow() {
+        HeadlessGuiTestSupport.initialize();
+        ListBox<Integer> list = new ListBox<>(new VersionedList<>(List.of(60, 170, 90, 200)));
+        list.setContinuousScroll(200f, Integer::doubleValue);
+        Panel second = list.getGridPanel().getCell(1, 0);
+        list.scrollWheel(-120);
+        list.updateLogicalState(.016f);
+        assertEquals(80f, list.getScrollOffset());
+        list.setScrollOffset(100);
+        assertEquals(2, list.getVisibleItems());
+        assertTrue(second != null && second == list.getGridPanel().getCell(1, 0));
+        list.setScrollOffset(320);
+        assertEquals(1, list.getVisibleItems());
+    }
+
+    @Test
     @SuppressWarnings({"rawtypes", "unchecked"})
     public void popupClickCommitsSelectedValueBeforeCollapse() {
         HeadlessGuiTestSupport.initialize();

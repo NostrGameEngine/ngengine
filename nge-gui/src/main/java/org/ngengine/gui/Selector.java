@@ -50,6 +50,7 @@ import org.ngengine.gui.core.*;
 import org.ngengine.gui.component.*;
 import org.ngengine.gui.list.*;
 import org.ngengine.gui.nav.FocusListener;
+import org.ngengine.gui.nav.FocusTarget;
 import org.ngengine.gui.nav.PopupHandler;
 import org.ngengine.gui.nav.ScrollDirection;
 import org.ngengine.gui.style.*;
@@ -137,6 +138,7 @@ public class Selector<T> extends Panel {
         this.valueRenderer = valueRenderer;
 
         this.listBox = new ListBox<>( model, valueRenderer, elementId.child("list"));
+        listBox.getControl(GuiControl.class).setFocusable(FocusTarget.FOCUS_POINTER);
         listBox.setSelectionModel(selection);
         listBox.addCommands(ListBox.ListAction.Click, new SelectListener());
         this.modelRef = listBox.getModel().createReference();
@@ -369,7 +371,10 @@ public class Selector<T> extends Panel {
         Panel newView = valueRenderer.getView(getSelectedListValue(), false, view);
         if( newView != view ) {
             // Transfer the click listener
-            if(newView!=null) newView.addFocusListener(clickListener);
+            if (newView != null) {
+                newView.getControl(GuiControl.class).setFocusable(FocusTarget.FOCUS_POINTER);
+                newView.addFocusListener(clickListener);
+            }
             if(view!=null) view.removeFocusListener(clickListener);
     
 
@@ -438,6 +443,14 @@ public class Selector<T> extends Panel {
         autoCloseListener.updatedFrames = 0;
 
         this.expanded = true;
+        // Open on the selected row when it is visible, not the list shell.
+        Integer selected = listBox.getSelectionModel().getSelection();
+        if (selected != null) {
+            Panel cell = listBox.getGridPanel().getCell(selected, 0);
+            if (cell != null && NGEGui.isFocusable(cell, FocusTarget.FOCUS_NAVIGATION)) {
+                context.getNavigator().focus(cell);
+            }
+        }
     }
 
     protected void collapse() {
