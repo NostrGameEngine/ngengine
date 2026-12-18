@@ -27,3 +27,26 @@ values are literal, including apostrophes. To reload on the application thread
 after changing the settings, call `app.reloadLocalization()`, then refresh
 any displayed text. The API does not change the JVM locale or discover
 classpath resource bundles.
+
+## Localized audio
+
+A message can carry a separate, optional audio reference. A message without
+one remains silent, and a direct asset path is used as-is if available.
+Prefix a localization key with `@` to look up an audio asset path, for example:
+
+```properties
+# i18n/it.properties
+delivery.ready.audio=sounds/voice/it/delivery-ready.ogg
+# i18n/en.properties
+delivery.ready.audio=sounds/voice/en/delivery-ready.ogg
+```
+
+```java
+String clip = app.getLocalization().resolveAudio("@delivery.ready.audio",
+    path -> assets.locateAsset(new AssetKey<>(path)) != null);
+```
+
+If the selected catalog has no audio path or its asset is missing, the lookup
+tries the English catalog. If neither asset exists, it returns `null`.
+Unlike text, audio falls back to English even when the app has a different
+base language. The application still controls playback and volume.

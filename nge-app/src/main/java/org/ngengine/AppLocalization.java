@@ -8,6 +8,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Properties;
+import java.util.function.Predicate;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -21,13 +22,19 @@ import org.ngengine.config.NGEAppSettings;
  */
 public final class AppLocalization {
     private static final Logger LOG = Logger.getLogger(AppLocalization.class.getName());
-    static final AppLocalization EMPTY = new AppLocalization("en", Map.of());
+    static final AppLocalization EMPTY = new AppLocalization("en", Map.of(), Map.of(), Map.of());
     private final String language;
     private final Map<String, String> messages;
 
-    private AppLocalization(String language, Map<String, String> messages) {
+    private final Map<String, String> selectedCatalog;
+    private final Map<String, String> englishCatalog;
+
+    private AppLocalization(String language, Map<String, String> messages,
+                            Map<String, String> selectedCatalog, Map<String, String> englishCatalog) {
         this.language = language;
         this.messages = Map.copyOf(messages);
+        this.selectedCatalog = Map.copyOf(selectedCatalog);
+        this.englishCatalog = selectedCatalog == englishCatalog ? this.selectedCatalog : Map.copyOf(englishCatalog);
     }
 
     public String getLanguage() {
@@ -41,6 +48,33 @@ public final class AppLocalization {
 
     public String getOrDefault(String key, String fallback) {
         return messages.getOrDefault(Objects.requireNonNull(key, "key"), fallback);
+    }
+
+    /**
+     * Resolves an optional audio cue. A direct asset path is returned only if available.
+     * An @-prefixed key checks the selected catalog and then English, trying the
+     * English asset even if the selected key exists but points to a missing asset.
+     * Returns null if the cue is absent or neither candidate is available.
+     *
+     * @param reference a path or a key prefixed with @; may be null
+     * @param exists checks whether the audio asset is available to the caller
+     */
+    public String resolveAudio(String reference, Predicate<String> exists) {
+        Objects.requireNonNull(exists, "exists");
+        if (reference == null || reference.isBlank()) return null;
+        String cue = reference.trim();
+        if (!cue.startsWith("@")) return exists.test(cue) ? cue : null;
+        String key = cue.substring(1).trim();
+        if (key.isEmpty()) return null;
+        String localized = audioPath(selectedCatalog.get(key));
+        if (localized != null && exists.test(localized)) return localized;
+        if (selectedCatalog == englishCatalog) return null;
+        String english = audioPath(englishCatalog.get(key));
+        return english != null && !english.equals(localized) && exists.test(english) ? english : null;
+    }
+
+    private static String audioPath(String value) {
+        return value == null || value.isBlank() || value.trim().startsWith("@") ? null : value.trim();
     }
 
     /** Replaces positional tokens such as {0}. Apostrophes and replacements are literal. */
@@ -69,12 +103,26 @@ public final class AppLocalization {
         String language = languageCode(selected, baseLanguage);
         String prefix = directory == null || directory.isBlank() ? "i18n" : directory.trim();
         if (!prefix.endsWith("/")) prefix += "/";
-        Map<String, String> merged = new HashMap<>();
-        readCatalog(source, prefix + baseLanguage + ".properties", merged);
+        Map<String, String> baseCatalog = new HashMap<>();
+        readCatalog(source, prefix + baseLanguage + ".properties", baseCatalog);
+        Map<String, String> selectedCatalog = baseCatalog;
+        Map<String, String> merged = baseCatalog;
         if (!baseLanguage.equals(language)) {
-            readCatalog(source, prefix + language + ".properties", merged);
+            selectedCatalog = new HashMap<>();
+            readCatalog(source, prefix + language + ".properties", selectedCatalog);
+            merged = new HashMap<>(baseCatalog);
+            merged.putAll(selectedCatalog);
         }
-        return new AppLocalization(language, merged);
+        Map<String, String> englishCatalog;
+        if ("en".equals(language)) {
+            englishCatalog = selectedCatalog;
+        } else if ("en".equals(baseLanguage)) {
+            englishCatalog = baseCatalog;
+        } else {
+            englishCatalog = new HashMap<>();
+            readCatalog(source, prefix + "en.properties", englishCatalog);
+        }
+        return new AppLocalization(language, merged, selectedCatalog, englishCatalog);
     }
 
     private static void readCatalog(CatalogSource source, String path, Map<String, String> target) {
