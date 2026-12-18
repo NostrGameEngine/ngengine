@@ -20,7 +20,9 @@ class SoundPreloadTest {
             AtomicInteger starts = new AtomicInteger();
             AudioRenderer renderer = (AudioRenderer) Proxy.newProxyInstance(
                 AudioRenderer.class.getClassLoader(), new Class<?>[] {AudioRenderer.class}, (proxy, method, args) -> {
-                    if ("playSource".equals(method.getName())) starts.incrementAndGet();
+                    if ("playSource".equals(method.getName()) || "playSourceInstance".equals(method.getName())) {
+                        starts.incrementAndGet();
+                    }
                     return null;
                 });
             Sound cancelled = sound(assets, renderer);
@@ -35,6 +37,21 @@ class SoundPreloadTest {
             assertEquals(0, starts.get());
             assets.complete.run();
             assertEquals(1, starts.get());
+
+            Sound effect = sound(assets, renderer);
+            effect.playInstanceWhenReady();
+            effect.playInstanceWhenReady();
+            assertEquals(1, starts.get());
+            assets.complete.run();
+            assertEquals(2, starts.get());
+            effect.playInstanceWhenReady();
+            assertEquals(3, starts.get());
+
+            Sound paused = sound(assets, renderer);
+            paused.playInstanceWhenReady();
+            paused.pause();
+            assets.complete.run();
+            assertEquals(3, starts.get());
         }
     }
 

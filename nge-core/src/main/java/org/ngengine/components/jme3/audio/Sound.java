@@ -103,6 +103,7 @@ public class Sound implements AudioSource, JmeCloneable, Savable {
     private Transform worldTransform = new Transform();
     private transient boolean loading;
     private transient boolean playAfterLoad;
+    private transient boolean instanceAfterLoad;
     private AssetManager assetManager;
     
 
@@ -144,6 +145,10 @@ public class Sound implements AudioSource, JmeCloneable, Savable {
         assetManager.loadAssetAsync(audioKey, (data, error) -> mainRunner.run(() -> {
             loading = false;
             if (audioData == null && error == null) setAudioData(data, audioKey);
+            if (instanceAfterLoad) {
+                instanceAfterLoad = false;
+                if (audioData != null) playInstance();
+            }
             if (playAfterLoad) {
                 playAfterLoad = false;
                 if (audioData != null) {
@@ -226,11 +231,21 @@ public class Sound implements AudioSource, JmeCloneable, Savable {
         getRenderer().playSourceInstance(this);
     }
 
+    /** Coalesce one-shot requests while decoding instead of loading the asset twice. */
+    public final void playInstanceWhenReady() {
+        if (audioData == null && loading) {
+            instanceAfterLoad = true;
+        } else {
+            playInstance();
+        }
+    }
+
     /**
      * Stop playing the audio that was started with {@link AudioNode#play() }.
      */
     public final void stop() {
         playAfterLoad = false;
+        instanceAfterLoad = false;
         getRenderer().stopSource(this);
     }
 
@@ -239,6 +254,7 @@ public class Sound implements AudioSource, JmeCloneable, Savable {
      */
     public final void pause() {
         playAfterLoad = false;
+        instanceAfterLoad = false;
         getRenderer().pauseSource(this);
     }
 
