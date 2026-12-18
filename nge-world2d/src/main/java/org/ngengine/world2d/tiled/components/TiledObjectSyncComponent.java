@@ -43,6 +43,7 @@ public class TiledObjectSyncComponent extends AbstractComponent implements Tiled
     private static final long MAX_ADAPTIVE_DELAY_MILLIS = 650;
     private static final long IDLE_SETTLE_AFTER_MILLIS = 600;
     private static final String POSE_TIMESTAMP = "nge:internal:pose-time";
+    private static final String POSE_HEADING = "nge:internal:pose-heading";
     private static final String POSE_RESUMED = "nge:internal:pose-resumed";
     private static final long MIN_STATIONARY_MILLIS = 250;
 
@@ -58,6 +59,7 @@ public class TiledObjectSyncComponent extends AbstractComponent implements Tiled
     private transient long motionResumedAt;
     private transient long lastSentTranslation;
     private transient long lastSentRotation;
+    private transient Float lastSentHeading;
     private transient long lastSourcePointMillis = Long.MIN_VALUE;
     private transient long sourceClockOffset;
     private transient long deliveryHorizonMillis;
@@ -146,7 +148,9 @@ public class TiledObjectSyncComponent extends AbstractComponent implements Tiled
         // Keep identical poses replaceable and suppressible by the diff protocol.
         long now = Clock.currentTimeMillis();
         boolean describeIdle = getSparsePoseResumeWindowMillis() > 0;
-        if (poseTimestamp == 0 || lastSentTranslation != packed[0] || lastSentRotation != packed[1]) {
+        Float heading = snapshotHeading(entity);
+        if (poseTimestamp == 0 || lastSentTranslation != packed[0] || lastSentRotation != packed[1]
+                || !java.util.Objects.equals(lastSentHeading, heading)) {
             if (describeIdle && lastStationaryObservation - poseTimestamp >= MIN_STATIONARY_MILLIS
                     && now - lastStationaryObservation <= MIN_STATIONARY_MILLIS) {
                 motionResumedAt = lastStationaryObservation;
@@ -155,11 +159,13 @@ public class TiledObjectSyncComponent extends AbstractComponent implements Tiled
             poseTimestamp = Math.max(now, poseTimestamp + 1);
             lastSentTranslation = packed[0];
             lastSentRotation = packed[1];
+            lastSentHeading = heading;
         } else if (describeIdle) {
             lastStationaryObservation = now;
         }
         Map<String, Object> wireProperties = new HashMap<>(properties);
         wireProperties.put(POSE_TIMESTAMP, poseTimestamp);
+        if (heading != null) wireProperties.put(POSE_HEADING, (double) heading);
         if (describeIdle) {
             wireProperties.put(POSE_RESUMED, motionResumedAt);
         }
@@ -261,7 +267,9 @@ public class TiledObjectSyncComponent extends AbstractComponent implements Tiled
 
             // 2D tiled coordinates map to X/Z, keeping Y flat.
             snapshotTransformScratch.getTranslation().set(decodedPosition.x, 0f, decodedPosition.z);
-            snapshotTransformScratch.getRotation().set(decodedRotation).normalizeLocal();
+            Object heading = props != null ? props.get(POSE_HEADING) : null;
+            setSnapshotRotation(snapshotTransformScratch.getRotation(), decodedRotation,
+                heading instanceof Number ? ((Number) heading).floatValue() : Float.NaN);
             snapshotTransformScratch.getScale().set(1f, 1f, 1f);
             boolean initial = playbackMillis == Long.MIN_VALUE && transformInterpolator.size() == 0;
             transformInterpolator.addTransformPoint(pointMillis, snapshotTransformScratch);
@@ -350,9 +358,7 @@ public class TiledObjectSyncComponent extends AbstractComponent implements Tiled
                 double alpha = 1.0 - Math.exp(-Math.min(elapsed, 100L) / (1000.0 * (recovering ? 0.075 : smoothing)));
                 entity.setX(entity.getX() + alpha * dx);
                 entity.setY(entity.getY() + alpha * dy);
-                sampledAnglesScratch = target.getRotation().toAngles(sampledAnglesScratch);
-                double angle = Math.toDegrees(sampledAnglesScratch[2]) - entity.getRotation();
-                entity.setRotation(entity.getRotation() + alpha * Math.IEEEremainder(angle, 360));
+                applyPoseRotation(entity, target.getRotation(), alpha);
             }
         } else {
             applyTransform(entity, target);
@@ -387,20 +393,37 @@ public class TiledObjectSyncComponent extends AbstractComponent implements Tiled
         if (properties == null) {
             return Map.of();
         }
-        if (!properties.containsKey(POSE_TIMESTAMP) && !properties.containsKey(POSE_RESUMED)) {
+        if (!properties.containsKey(POSE_TIMESTAMP) && !properties.containsKey(POSE_RESUMED)
+                && !properties.containsKey(POSE_HEADING)) {
             return properties;
         }
         Map<String, Object> clean = new HashMap<>(properties);
         clean.remove(POSE_TIMESTAMP);
         clean.remove(POSE_RESUMED);
+        clean.remove(POSE_HEADING);
         return clean;
     }
 
     private void applyTransform(TiledObjectEntity entity, Transform transform) {
         entity.setX(transform.getTranslation().x);
         entity.setY(transform.getTranslation().z);
-        sampledAnglesScratch = transform.getRotation().toAngles(sampledAnglesScratch);
-        entity.setRotation(Math.toDegrees(sampledAnglesScratch[2]));
+        applyPoseRotation(entity, transform.getRotation(), 1d);
+    }
+
+    /** Optional render heading carried on the same timeline as translation. */
+    protected Float snapshotHeading(TiledObjectEntity entity) {
+        return null;
+    }
+
+    protected void setSnapshotRotation(Quaternion out, Quaternion tiledRotation, float heading) {
+        out.set(tiledRotation).normalizeLocal();
+    }
+
+    protected void applyPoseRotation(TiledObjectEntity entity, Quaternion rotation, double alpha) {
+        sampledAnglesScratch = rotation.toAngles(sampledAnglesScratch);
+        double degrees = Math.toDegrees(sampledAnglesScratch[2]);
+        entity.setRotation(alpha == 1d ? degrees
+            : entity.getRotation() + alpha * Math.IEEEremainder(degrees - entity.getRotation(), 360));
     }
 
     private void applyTileFromSnapshot(TiledObjectEntity entity, TiledObjectSnapshotMessage snapshot) {
