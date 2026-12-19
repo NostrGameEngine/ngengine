@@ -93,8 +93,8 @@ public abstract class LayerLoader {
         boolean visible = getAttribute(node, VISIBLE, 1) == 1;
         boolean locked = getAttribute(node, LOCKED, 0) == 1;
         String tintColor = getAttributeValue(node, TINT_COLOR);
-        int offsetX = getAttribute(node, OFFSET_X, 0);
-        int offsetY = getAttribute(node, OFFSET_Y, 0);
+        float offsetX = (float) getDoubleAttribute(node, OFFSET_X, 0);
+        float offsetY = (float) getDoubleAttribute(node, OFFSET_Y, 0);
         float parallaxX = (float) getDoubleAttribute(node, PARALLAX_X, 1.0);
         float parallaxY = (float) getDoubleAttribute(node, PARALLAX_Y, 1.0);
 

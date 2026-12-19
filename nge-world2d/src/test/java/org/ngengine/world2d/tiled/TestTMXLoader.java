@@ -84,6 +84,19 @@ class TestTMXLoader {
         assetManager.registerLoader(TmxLoader.class, "tmx", "tsx", "tx");
     }
 
+    @Test void fractionalOffsetsAccumulateThroughGroupLayers() {
+        TiledMap map = (TiledMap) assetManager.loadAsset("tmx/fractional-offset.tmx");
+        TiledLayer group = map.getLayer(0);
+        TiledLayer layer = ((TiledLayerGroup) group).getLayer(0);
+        assertEquals(2.5f, layer.getPixelOffsetX());
+        assertEquals(-1.25f, layer.getPixelOffsetY());
+        assertEquals(3.25f, layer.getRenderPixelOffsetX());
+        assertEquals(-3.75f, layer.getRenderPixelOffsetY());
+        group.setOffset(1, 2);
+        assertEquals(3.5f, layer.getRenderPixelOffsetX());
+        assertEquals(0.75f, layer.getRenderPixelOffsetY());
+    }
+
     @Test void testReadingExampleMap() {
         TiledMap map = (TiledMap) assetManager.loadAsset("tmx/sewers.tmx");
 

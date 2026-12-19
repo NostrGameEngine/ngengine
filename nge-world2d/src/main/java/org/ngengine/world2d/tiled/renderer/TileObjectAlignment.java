@@ -43,6 +43,10 @@ public final class TileObjectAlignment {
     }
 
     public static Vector2f origin(Orientation orientation, Tile tile, float width, float height) {
+        return origin(orientation, tile, width, height, new Vector2f());
+    }
+
+    public static Vector2f origin(Orientation orientation, Tile tile, float width, float height, Vector2f out) {
         ObjectAlignment alignment = resolve(orientation, tile);
         float x;
         float y;
@@ -86,7 +90,7 @@ public final class TileObjectAlignment {
                 y = 0f;
                 break;
         }
-        return new Vector2f(-x, height - y);
+        return out.set(-x, height - y);
     }
 
     private static ObjectAlignment resolve(Orientation orientation, Tile tile) {

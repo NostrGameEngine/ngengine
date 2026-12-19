@@ -68,18 +68,14 @@ public abstract class TiledBase  {
 
     protected Map<String, Object> properties = new HashMap<>();
     protected String name;
-    protected int updateNeeded = 0;
-    protected int propertiesUpdateNeeded = 0;
+    // Do not dispatch to subclass update hooks before group children are initialized.
+    protected int updateNeeded = nextUpdateId();
+    protected int propertiesUpdateNeeded = nextUpdateId();
     
     public static final AtomicInteger nextId = new AtomicInteger(Integer.MIN_VALUE + 1);
 
 
     
-    {
-        setUpdateNeeded();
-        setPropertiesUpdateNeeded();
-    }
-
     public boolean hasProperties() {
         return properties != null && !properties.isEmpty();
     }

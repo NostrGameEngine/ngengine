@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<map version="1.10" orientation="orthogonal" width="3" height="3" tilewidth="32" tileheight="32">
+ <group id="1" name="parent" offsetx="0.75" offsety="-2.5">
+  <objectgroup id="2" name="child" offsetx="2.5" offsety="-1.25"/>
+ </group>
+</map>

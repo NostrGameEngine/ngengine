@@ -47,7 +47,6 @@ import org.ngengine.world2d.tiled.enums.Orientation;
 import org.ngengine.world2d.tiled.enums.StaggerAxis;
 import org.ngengine.world2d.tiled.enums.StaggerIndex;
 import org.ngengine.world2d.tiled.math2d.Point;
-import org.ngengine.world2d.tiled.renderer.TileObjectAlignment;
 
 /**
  * Coordinate conversion for one tiled map.
@@ -66,6 +65,7 @@ public final class TiledCoordinateSystem implements CoordinateSystem {
     private final int sourceTileWidth;
     private final int sourceTileHeight;
     private final Point mapSize;
+    private final int originX;
 
     private int tileWidth;
     private int tileHeight;
@@ -100,6 +100,7 @@ public final class TiledCoordinateSystem implements CoordinateSystem {
         this.height = map.getHeight();
         this.sourceTileWidth = map.getTileWidth();
         this.sourceTileHeight = map.getTileHeight();
+        this.originX = height * sourceTileWidth / 2;
         this.tileWidth = sourceTileWidth;
         this.tileHeight = sourceTileHeight;
         this.mapSize = new Point(width * sourceTileWidth, height * sourceTileHeight);
@@ -189,7 +190,7 @@ public final class TiledCoordinateSystem implements CoordinateSystem {
     @Override
     public void gridToWorldSpace(float x, float y, Vector2f out) {
         if (orientation == Orientation.ISOMETRIC) {
-            out.x = (sourceTileWidth / (2f * sourceTileHeight)) * (x - y) + height * sourceTileWidth * 0.5f;
+            out.x = (sourceTileWidth / (2f * sourceTileHeight)) * (x - y) + originX;
             out.y = 0.5f * (x + y);
             return;
         }
@@ -224,7 +225,7 @@ public final class TiledCoordinateSystem implements CoordinateSystem {
     @Override
     public void tileToWorldSpace(float x, float y, Vector2f out) {
         if (orientation == Orientation.ISOMETRIC) {
-            out.x = (height + x - y) * sourceTileWidth * 0.5f;
+            out.x = originX + (x - y) * sourceTileWidth * 0.5f;
             out.y = (x + y) * sourceTileHeight * 0.5f;
         } else if (orientation == Orientation.HEXAGONAL || orientation == Orientation.STAGGERED) {
             hexTileToWorldSpace(x, y, out);
@@ -237,7 +238,7 @@ public final class TiledCoordinateSystem implements CoordinateSystem {
     @Override
     public void worldToGridSpace(float x, float y, Vector2f out) {
         if (orientation == Orientation.ISOMETRIC) {
-            float fx = (x - height * sourceTileWidth * 0.5f) * (1f / sourceTileWidth);
+            float fx = (x - originX) * (1f / sourceTileWidth);
             float fy = y * (1f / sourceTileHeight);
             out.x = (fy + fx) * sourceTileHeight;
             out.y = (fy - fx) * sourceTileHeight;
@@ -250,7 +251,7 @@ public final class TiledCoordinateSystem implements CoordinateSystem {
     @Override
     public void worldToTile(float x, float y, Point out) {
         if (orientation == Orientation.ISOMETRIC) {
-            final float fx = (x - height * sourceTileWidth * 0.5f) * (1f / sourceTileWidth);
+            final float fx = (x - originX) * (1f / sourceTileWidth);
             final float fy = y * (1f / sourceTileHeight);
             out.set((int) Math.floor(fy + fx), (int) Math.floor(fy - fx));
         } else if (orientation == Orientation.STAGGERED) {
@@ -319,10 +320,11 @@ public final class TiledCoordinateSystem implements CoordinateSystem {
             out.set(0f, 0f);
             return;
         }
-        if (orientation == Orientation.ISOMETRIC) {
-            getIsometricCollisionCenterInGridSpace(parent, tile, coll, out);
-        } else {
-            getOrthogonalCollisionCenterInGridSpace(parent, tile, coll, out);
+        try (TempVars vars = TempVars.get()) {
+            Vector2f offset = vars.vect2d;
+            new TilePlacement().object(orientation, parent, tile).marker(coll, parent.getRotation(), offset);
+            gridToWorldSpace((float) parent.getX(), (float) parent.getY(), out);
+            worldToGridSpace(out.x + offset.x, out.y + offset.y, out);
         }
     }
 
@@ -477,6 +479,18 @@ public final class TiledCoordinateSystem implements CoordinateSystem {
         } else if (sideOffsetY * 3 - yPos < relY) {
             bottomRight(referenceX, referenceY, out);
         } else {
+            // Tiled returns fractional coordinates in the diamond's rotated basis.
+            // At a shared edge, floor the same double-precision projection as the editor.
+            if (sideOffsetY * 3 - yPos == relY || sideOffsetY + yPos == relY
+                    || sideOffsetY - yPos == relY || yPos - sideOffsetY == relY) {
+                double dx = relX - tileWidth / 2;
+                double dy = relY * ((double) tileWidth / tileHeight);
+                double unit = tileWidth / Math.sqrt(2);
+                double cos = Math.cos(Math.PI / 4);
+                double sin = Math.sin(Math.PI / 4);
+                referenceX = (int) Math.floor(referenceX + (dx * cos + dy * sin) / unit);
+                referenceY = (int) Math.floor(referenceY + (dy * cos - dx * sin) / unit);
+            }
             out.set(referenceX, referenceY);
         }
     }
@@ -535,112 +549,42 @@ public final class TiledCoordinateSystem implements CoordinateSystem {
         }
     }
 
-    private void getOrthogonalCollisionCenterInGridSpace(TiledObjectEntity parent, Tile tile, TiledObjectEntity coll,
-            Vector2f out) {
-        float dx = (float) ((coll.getX() + coll.getWidth() / 2.) / (double) tile.getWidth());
-        float dy = (float) ((coll.getY() + coll.getHeight() / 2.) / (double) tile.getHeight());
-        out.x = (float) parent.getX() + dx * (float) parent.getWidth();
-        out.y = (float) parent.getHeight() - dy * (float) parent.getHeight();
-    }
-
-    private void getIsometricCollisionCenterInGridSpace(TiledObjectEntity parent, Tile tile, TiledObjectEntity coll,
-            Vector2f out) {
-        float wTile = (float) tile.getWidth();
-        float hTile = (float) tile.getHeight();
-        float wObj = (float) parent.getWidth();
-        float hObj = (float) parent.getHeight();
-        float wScale = wObj / wTile;
-        float hScale = hObj / hTile;
-
-        float bx = (float) coll.getX();
-        float by = (float) coll.getY();
-        bx += -wTile * 0.5f;
-        by += -hTile;
-        bx = (bx / wTile) * wObj;
-        by = (by / hTile) * hObj;
-
-        float w = (float) coll.getWidth() * wScale;
-        float h = (float) coll.getHeight() * hScale;
-        if (tile.isFlippedHorizontally()) bx = -(bx + w);
-        if (tile.isFlippedVertically()) by = -hObj - (by + h);
-
-        float lx = bx + 0.5f * w;
-        float ly = by + 0.5f * h;
-        try (TempVars vars = TempVars.get()) {
-            Vector2f parentWorld = vars.vect2d;
-            getPositionInGridSpace(parent, parentWorld);
-            Vector2f parentScreen = vars.vect2d2;
-            gridToWorldSpace(parentWorld.x, parentWorld.y, parentScreen);
-            worldToGridSpace(parentScreen.x + lx, parentScreen.y + ly, out);
-        }
-    }
-
     private void getTileCenterInGridSpace(TiledTileEntity entry, Vector2f out) {
         Tile tile = entry.getTile();
         if (tile == null) {
             getPositionInGridSpace(entry, out);
             return;
         }
-
-        float offsetX = 0f;
-        float offsetY = 0f;
-        if (tile.getTileset() != null && tile.getTileset().getTileOffset() != null) {
-            offsetX = tile.getTileset().getTileOffset().x;
-            offsetY = tile.getTileset().getTileOffset().y;
-        }
-
-        float originX = orientation == Orientation.ISOMETRIC ? (float) -tile.getWidth() * 0.5f : 0f;
-        float originY = orientation == Orientation.ISOMETRIC ? sourceTileHeight : tileHeight;
-        float centerLocalX = originX + offsetX + (float) tile.getWidth() * 0.5f;
-        float centerLocalY = originY + offsetY - (float) tile.getHeight() * 0.5f;
-
         try (TempVars vars = TempVars.get()) {
-            Vector2f baseWorld = vars.vect2d;
-            tileToWorldSpace((float) entry.getX(), (float) entry.getY(), baseWorld);
-
-            Vector2f worldCenter = vars.vect2d2;
-            worldCenter.set(baseWorld.x + centerLocalX, baseWorld.y + centerLocalY);
-            worldToGridSpace(worldCenter.x, worldCenter.y, out);
+            Vector2f center = vars.vect2d;
+            new TilePlacement().cell(map, tile).transform(tile.getWidth() * 0.5f, tile.getHeight() * 0.5f, center);
+            tileToWorldSpace((float) entry.getX(), (float) entry.getY(), out);
+            worldToGridSpace(out.x + center.x, out.y + center.y, out);
         }
     }
 
     private void getObjectCenterInGridSpace(TiledObjectEntity obj, Vector2f out) {
-        float centerX;
-        float centerY;
-
-        if (obj.getShape() == ObjectShape.TILE) {
+        float x = (float) obj.getX();
+        float y = (float) obj.getY();
+        try (TempVars vars = TempVars.get()) {
+            Vector2f center = vars.vect2d;
             Tile tile = obj.getTile();
-            if (tile != null) {
-                float width = (float) obj.getWidth();
-                float height = (float) obj.getHeight();
-                float offsetX = 0f;
-                float offsetY = 0f;
-                if (tile.getTileset() != null && tile.getTileset().getTileOffset() != null) {
-                    offsetX = tile.getTileset().getTileOffset().x;
-                    offsetY = tile.getTileset().getTileOffset().y;
+            if (obj.getShape() == ObjectShape.TILE && tile != null) {
+                new TilePlacement().object(orientation, obj, tile)
+                        .transform(tile.getWidth() * 0.5f, tile.getHeight() * 0.5f, center);
+            } else {
+                float dx = (float) obj.getWidth() * 0.5f;
+                float dy = (float) obj.getHeight() * 0.5f;
+                if (obj.getShape() == ObjectShape.TILE) {
+                    center.set(orientation == Orientation.ISOMETRIC ? 0 : dx, -dy);
+                } else {
+                    gridToWorldSpace(dx, dy, center);
+                    if (orientation == Orientation.ISOMETRIC) center.x -= originX;
                 }
-
-                Vector2f origin = TileObjectAlignment.origin(orientation, tile, width, height);
-                try (TempVars vars = TempVars.get()) {
-                    Vector2f baseWorld = vars.vect2d;
-                    gridToWorldSpace((float) obj.getX(), (float) obj.getY(), baseWorld);
-
-                    Vector2f worldCenter = vars.vect2d2;
-                    worldCenter.set(
-                        baseWorld.x + origin.x + offsetX + width * 0.5f,
-                        baseWorld.y + origin.y + offsetY - height * 0.5f
-                    );
-                    worldToGridSpace(worldCenter.x, worldCenter.y, out);
-                }
-                return;
             }
-            centerX = (float) (obj.getX() + obj.getWidth() * 0.5);
-            centerY = (float) (obj.getY() - obj.getHeight() * 0.5);
-        } else {
-            centerX = (float) (obj.getX() + obj.getWidth() * 0.5);
-            centerY = (float) (obj.getY() + obj.getHeight() * 0.5);
+            TilePlacement.rotate(center, obj.getRotation());
+            gridToWorldSpace(x, y, out);
+            worldToGridSpace(out.x + center.x, out.y + center.y, out);
         }
-
-        out.set(centerX, centerY);
     }
 }

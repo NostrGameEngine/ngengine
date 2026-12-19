@@ -92,10 +92,10 @@ public abstract class TiledLayer extends TiledBase implements ComponentManagerPr
     protected LayerBlendMode blendMode = LayerBlendMode.NORMAL;
     protected RenderingMode renderingMode = RenderingMode.AUTO;
 
-    protected int offsetX = 0;
-    protected int offsetY = 0;
-    protected int renderOffsetX = 0;
-    protected int renderOffsetY = 0;
+    protected float offsetX = 0;
+    protected float offsetY = 0;
+    protected float renderOffsetX = 0;
+    protected float renderOffsetY = 0;
     private boolean isRenderOffsetUpdated = true;
 
     protected double parallaxX = 1;
@@ -164,7 +164,7 @@ public abstract class TiledLayer extends TiledBase implements ComponentManagerPr
             throw new IllegalArgumentException("Can't set parent to itself!");
         }
         this.parent = parent;
-        setUpdateNeeded();
+        invalidRenderOffset();
     }
 
     public void setIndex(int index) {
@@ -365,6 +365,11 @@ public abstract class TiledLayer extends TiledBase implements ComponentManagerPr
      * @return Horizontal offset for this layer in pixels. Defaults to 0.
      */
     public int getOffsetX() {
+        return (int) getPixelOffsetX();
+    }
+
+    /** Includes the fractional pixels stored in TMX. */
+    public float getPixelOffsetX() {
         return offsetX;
     }
 
@@ -372,6 +377,10 @@ public abstract class TiledLayer extends TiledBase implements ComponentManagerPr
      * @param offsetX Horizontal offset for this layer in pixels.
      */
     public void setOffsetX(int offsetX) {
+        setOffsetX((float) offsetX);
+    }
+
+    public void setOffsetX(float offsetX) {
         this.offsetX = offsetX;
         invalidRenderOffset();
     }
@@ -380,6 +389,11 @@ public abstract class TiledLayer extends TiledBase implements ComponentManagerPr
      * @return Vertical offset for this layer in pixels. Defaults to 0. (since 0.14)
      */
     public int getOffsetY() {
+        return (int) getPixelOffsetY();
+    }
+
+    /** Includes the fractional pixels stored in TMX. */
+    public float getPixelOffsetY() {
         return offsetY;
     }
 
@@ -387,6 +401,10 @@ public abstract class TiledLayer extends TiledBase implements ComponentManagerPr
      * @param offsetY Vertical offset for this layer in pixels.
      */
     public void setOffsetY(int offsetY) {
+        setOffsetY((float) offsetY);
+    }
+
+    public void setOffsetY(float offsetY) {
         this.offsetY = offsetY;
         invalidRenderOffset();
     }
@@ -397,6 +415,10 @@ public abstract class TiledLayer extends TiledBase implements ComponentManagerPr
      * @param offsetY Vertical offset for this layer in pixels.
      */
     public void setOffset(int offsetX, int offsetY) {
+        setOffset((float) offsetX, offsetY);
+    }
+
+    public void setOffset(float offsetX, float offsetY) {
         this.offsetX = offsetX;
         this.offsetY = offsetY;
         invalidRenderOffset();
@@ -406,6 +428,11 @@ public abstract class TiledLayer extends TiledBase implements ComponentManagerPr
      * @return Horizontal offset for this layer in pixels, including the offset of all parent layers.
      */
     public int getRenderOffsetX() {
+        return (int) getRenderPixelOffsetX();
+    }
+
+    /** Includes the fractional pixels stored in TMX. */
+    public float getRenderPixelOffsetX() {
         if (isRenderOffsetUpdated) {
             calculateRenderOffset();
         }
@@ -416,6 +443,11 @@ public abstract class TiledLayer extends TiledBase implements ComponentManagerPr
      * @return Vertical offset for this layer in pixels, including the offset of all parent layers.
      */
     public int getRenderOffsetY() {
+        return (int) getRenderPixelOffsetY();
+    }
+
+    /** Includes the fractional pixels stored in TMX. */
+    public float getRenderPixelOffsetY() {
         if (isRenderOffsetUpdated) {
             calculateRenderOffset();
         }
@@ -501,8 +533,8 @@ public abstract class TiledLayer extends TiledBase implements ComponentManagerPr
     protected void calculateRenderOffset() {
         if (parent != null) {
             parent.calculateRenderOffset();
-            renderOffsetX = offsetX + parent.getRenderOffsetX();
-            renderOffsetY = offsetY + parent.getRenderOffsetY();
+            renderOffsetX = offsetX + parent.getRenderPixelOffsetX();
+            renderOffsetY = offsetY + parent.getRenderPixelOffsetY();
         } else {
             renderOffsetX = offsetX;
             renderOffsetY = offsetY;

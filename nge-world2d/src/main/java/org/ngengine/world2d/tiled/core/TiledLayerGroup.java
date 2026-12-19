@@ -68,6 +68,7 @@ public class TiledLayerGroup extends TiledLayer {
 
     @Override
     public void setUpdateNeeded() {
+        super.setUpdateNeeded();
         for (TiledLayer layer : layers) {
             layer.setUpdateNeeded();
         }
