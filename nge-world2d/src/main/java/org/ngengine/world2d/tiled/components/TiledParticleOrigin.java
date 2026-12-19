@@ -1,15 +1,12 @@
 package org.ngengine.world2d.tiled.components;
 
-import com.jme3.math.FastMath;
 import com.jme3.math.Vector2f;
 
 import org.ngengine.world2d.tiled.core.TiledObjectLayer;
 import org.ngengine.world2d.tiled.core.entity.TiledObjectEntity;
 import org.ngengine.world2d.tiled.core.tileset.Tile;
-import org.ngengine.world2d.tiled.core.tileset.Tileset;
-import org.ngengine.world2d.tiled.enums.FillMode;
 import org.ngengine.world2d.tiled.enums.Orientation;
-import org.ngengine.world2d.tiled.renderer.TileObjectAlignment;
+import org.ngengine.world2d.tiled.util.TilePlacement;
 import org.ngengine.world2d.tiled.util.CoordinateSystem;
 
 /**
@@ -106,41 +103,7 @@ public final class TiledParticleOrigin {
             return false;
         }
 
-        Tileset tileset = tile.getTileset();
-        boolean stretch = tileset == null || tileset.getFillMode() == null
-                || tileset.getFillMode() == FillMode.STRETCH;
-        float renderedWidth = stretch ? (float) particle.getWidth() : tile.getWidth();
-        float renderedHeight = stretch ? (float) particle.getHeight() : tile.getHeight();
-        float scaleX = renderedWidth / tile.getWidth();
-        float scaleY = renderedHeight / tile.getHeight();
-
-        float markerX = ((float) marker.getX() + (float) marker.getWidth() * 0.5f) * scaleX;
-        float markerY = ((float) marker.getY() + (float) marker.getHeight() * 0.5f) * scaleY;
-        if (tile.isFlippedHorizontally()) {
-            markerX = renderedWidth - markerX;
-        }
-        if (tile.isFlippedVertically()) {
-            markerY = renderedHeight - markerY;
-        }
-
-        Orientation mapOrientation = orientation != null ? orientation : Orientation.ORTHOGONAL;
-        Vector2f objectOrigin = TileObjectAlignment.origin(mapOrientation, tile, renderedWidth, renderedHeight);
-        float offsetX = 0f;
-        float offsetY = 0f;
-        if (tileset != null && tileset.getTileOffset() != null) {
-            offsetX = tileset.getTileOffset().x * (stretch ? scaleX : 1f);
-            offsetY = tileset.getTileOffset().y * (stretch ? scaleY : 1f);
-        }
-
-        float localX = objectOrigin.x + offsetX + markerX;
-        float localZ = objectOrigin.y + offsetY - renderedHeight + markerY;
-        float angle = (float) (-particle.getRotation() * FastMath.DEG_TO_RAD);
-        float cos = FastMath.cos(angle);
-        float sin = FastMath.sin(angle);
-        store.set(
-                cos * localX + sin * localZ,
-                -sin * localX + cos * localZ
-        );
+        new TilePlacement().object(orientation, particle, tile).marker(marker, particle.getRotation(), store);
         return true;
     }
 }

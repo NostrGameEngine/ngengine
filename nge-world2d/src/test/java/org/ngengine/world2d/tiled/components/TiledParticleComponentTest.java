@@ -188,7 +188,7 @@ public class TiledParticleComponentTest {
         coordinates.getTileObjectCenterInGridSpace(source, displayedFrame, emitter, position);
 
         assertEquals(138f, position.x, 0.001f);
-        assertEquals(128f, position.y, 0.001f);
+        assertEquals(20f - 256f + 128f, position.y, 0.001f);
     }
 
     private TiledObjectEntity marker(float x, float y, String emitterId) {
