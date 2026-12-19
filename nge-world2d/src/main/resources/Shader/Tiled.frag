@@ -121,10 +121,11 @@ varying vec2 v_LightMaskUV;
 #endif
 
 vec2 getTileUVClampedAt(vec2 texCoord, vec2 tilePos, vec2 tileSize, vec2 imageSize) {
-    vec2 pixel = texCoord * tileSize + tilePos;
-    vec2 min = vec2(tilePos + 0.5);
-    vec2 max = vec2(tilePos + tileSize - 0.5);
-    vec2 uv = clamp(pixel, min, max) / imageSize;
+    // A reduced texture-array layer still represents one full tile. Keep
+    // smaller subregions intact (padded layers and ordinary packed atlases).
+    vec2 extent = min(tileSize, imageSize);
+    vec2 pixel = texCoord * extent + tilePos;
+    vec2 uv = clamp(pixel, tilePos + 0.5, tilePos + extent - 0.5) / imageSize;
     uv.y = 1.0 - uv.y;
     return uv;
 }
@@ -137,14 +138,14 @@ vec2 getTileUVClamped(vec2 tilePos, vec2 tileSize, vec2 imageSize) {
 vec2 unflipDecalUv(vec2 decalUv) {
 #ifndef INSTANCING
     float flags = m_DecalFlipFlags;
+    if (mod(floor(flags / 4.0), 2.0) >= 1.0) {
+        decalUv = decalUv.yx;
+    }
     if (mod(floor(flags / 2.0), 2.0) >= 1.0) {
         decalUv.y = 1.0 - decalUv.y;
     }
     if (mod(floor(flags), 2.0) >= 1.0) {
         decalUv.x = 1.0 - decalUv.x;
-    }
-    if (mod(floor(flags / 4.0), 2.0) >= 1.0) {
-        decalUv = vec2(1.0 - decalUv.y, 1.0 - decalUv.x);
     }
 #endif
     return decalUv;

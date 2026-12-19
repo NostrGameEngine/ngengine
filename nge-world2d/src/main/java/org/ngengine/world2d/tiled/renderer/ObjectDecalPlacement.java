@@ -34,8 +34,8 @@ final class ObjectDecalPlacement {
         float ty = y;
         if (tile != null && tile.isFlippedAntiDiagonally()) {
             float oldX = tx;
-            tx = 1f - ty;
-            ty = 1f - oldX;
+            tx = ty;
+            ty = oldX;
         }
         if (tile != null && tile.isFlippedHorizontally()) {
             tx = 1f - tx;

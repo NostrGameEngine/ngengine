@@ -149,7 +149,7 @@ public class TileMesh extends Mesh {
             }
         } else {
             if (isFlipAntiDiagonally) {
-                swapUV(texCoords, 0, 2);
+                swapUV(texCoords, 1, 3);
             }
         }
         if (isFlipHorizontally) {
@@ -182,7 +182,8 @@ public class TileMesh extends Mesh {
     private void rotate(float rotate) {
         float[] vertices = new float[12];
         FloatBuffer buffer = (FloatBuffer) getBuffer(VertexBuffer.Type.Position).getData();
-        buffer.flip();
+        buffer = buffer.duplicate();
+        buffer.rewind();
         buffer.get(vertices);
 
         TempVars vars = TempVars.get();

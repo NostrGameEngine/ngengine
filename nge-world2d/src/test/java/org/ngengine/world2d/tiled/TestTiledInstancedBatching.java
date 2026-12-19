@@ -653,7 +653,7 @@ class TestTiledInstancedBatching {
         float[] actual = new float[8];
         texCoords.get(actual);
 
-        assertArrayEquals(new float[] {1f, 0f, 1f, 1f, 0f, 1f, 0f, 0f}, actual, 0.0001f,
+        assertArrayEquals(new float[] {0f, 1f, 0f, 0f, 1f, 0f, 1f, 1f}, actual, 0.0001f,
                 "Tiled applies diagonal flip before horizontal and vertical flips");
     }
 
@@ -690,18 +690,18 @@ class TestTiledInstancedBatching {
         assertOriginData(batch, 0, -tile.getWidth() * 0.5f, tile.getHeight() * 0.5f);
     }
 
-    @Test void instancedShaderAppliesDiagonalFlipBeforeHorizontalAndVerticalFlips() throws IOException {
+    @Test void instancedShaderInvertsAxisFlipsBeforeTransposingSourceUvs() throws IOException {
         try (InputStream in = getClass().getClassLoader().getResourceAsStream("Shader/Tiled.vert")) {
             assertNotNull(in, "Tiled vertex shader must be available as a test resource");
             String shader = new String(in.readAllBytes(), StandardCharsets.UTF_8);
-            int diagonal = shader.indexOf("vec2(1.0 - v_TexCoord.y, 1.0 - v_TexCoord.x)");
+            int diagonal = shader.indexOf("v_TexCoord = v_TexCoord.yx");
             int horizontal = shader.indexOf("v_TexCoord.x = 1.0 - v_TexCoord.x");
             int vertical = shader.indexOf("v_TexCoord.y = 1.0 - v_TexCoord.y");
             assertTrue(diagonal >= 0, "instanced shader should handle Tiled diagonal flip");
             assertTrue(horizontal >= 0, "instanced shader should handle Tiled horizontal flip");
             assertTrue(vertical >= 0, "instanced shader should handle Tiled vertical flip");
-            assertTrue(diagonal < horizontal && diagonal < vertical,
-                    "instanced shader must apply Tiled diagonal flip before axis flips so decals sample correctly");
+            assertTrue(diagonal > horizontal && diagonal > vertical,
+                    "UV lookup reverses the order of the forward tile transform");
         }
     }
 
@@ -971,6 +971,10 @@ class TestTiledInstancedBatching {
                 "isometric TOPDOWN object layers should use Tiled pixelToScreenCoords(object.position).y");
         assertTrue(front.getLocalTranslation().y > back.getLocalTranslation().y,
                 "object local depth should use the same Tiled screen-space Y as the render queue");
+        assertFalse(front.getMaterial().getAdditionalRenderState().isDepthTest(),
+                "a foreground sprite must cover the whole model behind it");
+        assertFalse(back.getMaterial().getAdditionalRenderState().isDepthWrite(),
+                "a background sprite must not clip a model drawn in front of it");
     }
 
     @Test void autoIsometricTileLayerUsesBatchInstancing() {

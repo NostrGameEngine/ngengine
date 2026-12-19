@@ -39,10 +39,8 @@ import com.jme3.util.IntMap;
 import org.ngengine.world2d.tiled.core.TiledMap;
 import org.ngengine.world2d.tiled.core.entity.TiledObjectEntity;
 import org.ngengine.world2d.tiled.core.tileset.Tile;
-import org.ngengine.world2d.tiled.core.tileset.Tileset;
-import org.ngengine.world2d.tiled.enums.FillMode;
 import org.ngengine.world2d.tiled.enums.Orientation;
-import org.ngengine.world2d.tiled.renderer.TileObjectAlignment;
+import org.ngengine.world2d.tiled.util.TilePlacement;
 import org.ngengine.world2d.tiled.renderer.shape.*;
 
 import java.util.List;
@@ -109,22 +107,9 @@ public class DefaultMeshFactory implements MeshFactory {
 
     @Override
     public TileMesh newTileMesh(Tile tile) {
-        Tileset tileset = tile.getTileset();
-        Vector2f offset = tileset.getTileOffset();
-
-        Vector2f origin;
-        if (orientation == Orientation.ISOMETRIC) {
-            // isometric map tile origin is on top-center the tile
-            origin = new Vector2f(-tile.getWidth() * 0.5f, tiledMap.getTileHeight());
-        } else {
-            // the tile origin is on top-left corner
-            origin = new Vector2f(0, tiledMap.getTileHeight());
-        }
-
-        Vector2f coord = new Vector2f(tile.getX(), tile.getY());
-        Vector2f size = new Vector2f(tile.getWidth(), tile.getHeight());
-
-        return new TileMesh(coord, size, offset, origin, tile.getGid(), orientation);
+        TilePlacement placement = new TilePlacement().cell(tiledMap, tile);
+        return new TileMesh(new Vector2f(tile.getX(), tile.getY()), placement.size, placement.offset,
+                placement.origin, tile.getGid(), orientation);
     }
 
     @Override
@@ -278,46 +263,25 @@ public class DefaultMeshFactory implements MeshFactory {
         return new Rect(width, height, true);
     }
 
-public TileMesh tile(TiledObjectEntity obj) {
-    Tile tile = obj.getTile();
-    if (tile == null) {
-        float width = Math.max(1f, (float) obj.getWidth());
-        float height = Math.max(1f, (float) obj.getHeight());
-        logger.warning("Tile object has null tile data for object '" + obj.getName()
-            + "' (gid=" + obj.getGid() + "), using fallback mesh.");
-        return new TileMesh(
-            new Vector2f(0f, 0f),
-            new Vector2f(width, height),
-            new Vector2f(0f, 0f),
-            new Vector2f(0f, 0f),
-            obj.getGid(),
-            orientation
-        );
+    public TileMesh tile(TiledObjectEntity obj) {
+        Tile tile = obj.getTile();
+        if (tile == null) {
+            float width = Math.max(1f, (float) obj.getWidth());
+            float height = Math.max(1f, (float) obj.getHeight());
+            logger.warning("Tile object has null tile data for object '" + obj.getName()
+                + "' (gid=" + obj.getGid() + "), using fallback mesh.");
+            return new TileMesh(
+                new Vector2f(0f, 0f),
+                new Vector2f(width, height),
+                new Vector2f(0f, 0f),
+                new Vector2f(0f, 0f),
+                obj.getGid(),
+                orientation
+            );
+        }
+
+        TilePlacement placement = new TilePlacement().object(orientation, obj, tile);
+        return new TileMesh(new Vector2f(tile.getX(), tile.getY()), placement.size, placement.offset,
+                placement.origin, tile.getGid(), orientation);
     }
-
-    Vector2f coord = new Vector2f(tile.getX(), tile.getY());
-
-    Vector2f size = new Vector2f(tile.getWidth(), tile.getHeight());
-    Vector2f offset = (tile.getTileset() != null)
-            ? tile.getTileset().getTileOffset().clone()
-            : new Vector2f(0, 0);
-
-    if (tile.getTileset() != null && tile.getTileset().getFillMode() == FillMode.STRETCH) {
-        float wObj = (float) obj.getWidth();
-        float hObj = (float) obj.getHeight();
-
-        float sx = wObj / size.x;
-        float sy = hObj / size.y;
-
-        size.set(wObj, hObj);
-        offset.multLocal(sx, sy);
-    }
-
-
-    Vector2f origin = TileObjectAlignment.origin(orientation, tile, size.x, size.y);
-
-    return new TileMesh(coord, size, offset, origin, tile.getGid(), orientation);
-}
-
-
 }

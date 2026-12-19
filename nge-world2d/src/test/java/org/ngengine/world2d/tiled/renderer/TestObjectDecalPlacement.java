@@ -79,8 +79,8 @@ class TestObjectDecalPlacement {
 
         Vector2f center = ObjectDecalPlacement.transformCenterForTileFlip(0.2f, 0.7f, tile);
 
-        assertEquals(0.7f, center.x, 0.0001f);
-        assertEquals(0.8f, center.y, 0.0001f);
+        assertEquals(0.3f, center.x, 0.0001f);
+        assertEquals(0.2f, center.y, 0.0001f);
     }
 
     @Test

@@ -50,14 +50,14 @@ import org.ngengine.world2d.tiled.core.TiledLayer;
 import org.ngengine.world2d.tiled.core.entity.TiledObjectEntity;
 import org.ngengine.world2d.tiled.core.tileset.Tile;
 import org.ngengine.world2d.tiled.core.tileset.Tileset;
-import org.ngengine.world2d.tiled.enums.FillMode;
-import org.ngengine.world2d.tiled.enums.Orientation;
+import org.ngengine.world2d.tiled.util.TilePlacement;
 import org.ngengine.world2d.tiled.renderer.queue.YAxisComparator;
 
 /**
  * One instanced geometry plus its CPU-side record list for a single draw group.
  */
 final class InstancedTileBatch {
+    private final TilePlacement placement = new TilePlacement();
     private static final int INSTANCE_COMPONENTS = 16;
     private static final int TILE_COMPONENTS = 4;
     private static final int SIZE_COMPONENTS = 4;
@@ -185,23 +185,10 @@ final class InstancedTileBatch {
         float imageHeight = (float) source.imageHeight;
         float uvWidth = (float) tile.getWidth();
         float uvHeight = (float) tile.getHeight();
-        Vector2f offset = tile.getTileset().getTileOffset();
-        float tileWidth = (float) tile.getWidth();
-        float tileHeight = (float) tile.getHeight();
-        float offsetX = offset.x;
-        float offsetY = offset.y;
-        float originX;
-        float originY;
-        if (renderer.tiledMap.getOrientation() == Orientation.ISOMETRIC) {
-            originX = -tileWidth * 0.5f;
-            originY = renderer.tileHeight;
-        } else {
-            originX = 0f;
-            originY = renderer.tileHeight;
-        }
+        placement.cell(renderer.tiledMap, tile);
         boolean changed = record.update(tile, source, textureSlot, tileDataX, tileDataY, flipFlags,
-                x, y, z, 0f, tileWidth, tileHeight, offsetX, offsetY,
-                originX, originY, imageWidth, imageHeight, uvWidth, uvHeight);
+                x, y, z, 0f, placement.size.x, placement.size.y, placement.offset.x, placement.offset.y,
+                placement.origin.x, placement.origin.y, imageWidth, imageHeight, uvWidth, uvHeight);
         boolean decalChanged = record.updateDecals(null, null, null, null);
 
         int index = slots.get(record.entry);
@@ -234,25 +221,10 @@ final class InstancedTileBatch {
         float uvWidth = (float) tile.getWidth();
         float uvHeight = (float) tile.getHeight();
         float rotation = (float) (-entry.getRotation() * FastMath.DEG_TO_RAD);
-        Vector2f offset = tile.getTileset().getTileOffset();
-        float tileWidth = (float) tile.getWidth();
-        float tileHeight = (float) tile.getHeight();
-        float offsetX = offset.x;
-        float offsetY = offset.y;
-        if (tile.getTileset().getFillMode() == FillMode.STRETCH) {
-            float sx = (float) entry.getWidth() / tileWidth;
-            float sy = (float) entry.getHeight() / tileHeight;
-            tileWidth = (float) entry.getWidth();
-            tileHeight = (float) entry.getHeight();
-            offsetX *= sx;
-            offsetY *= sy;
-        }
-        Vector2f origin = TileObjectAlignment.origin(renderer.tiledMap.getOrientation(), tile, tileWidth, tileHeight);
-        float originX = origin.x;
-        float originY = origin.y;
+        placement.object(renderer.tiledMap.getOrientation(), entry, tile);
         boolean changed = record.update(tile, source, textureSlot, tileDataX, tileDataY, flipFlags,
-                x, y, z, rotation, tileWidth, tileHeight, offsetX, offsetY,
-                originX, originY, imageWidth, imageHeight, uvWidth, uvHeight);
+                x, y, z, rotation, placement.size.x, placement.size.y, placement.offset.x, placement.offset.y,
+                placement.origin.x, placement.origin.y, imageWidth, imageHeight, uvWidth, uvHeight);
         fillObjectDecals(entry, tile);
         boolean decalChanged = record.updateDecals(tmpDecalTile, tmpDecalX, tmpDecalY, tmpDecalScale);
 
