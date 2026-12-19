@@ -187,8 +187,9 @@ public abstract class MapRenderer {
     final Map<Spatial, TiledBase> entryMap = new WeakHashMap<>();
     private final TiledCoordinateSystem coordinateSystem;
     private final Map<Tileset, InstancedTilesetSource> instancedSourceCache = new IdentityHashMap<>();
-    private final Set<Tileset> filteredImageCollections =
-            Collections.newSetFromMap(new IdentityHashMap<Tileset, Boolean>());
+    private final Set<Image> preparedImages = Collections.newSetFromMap(new IdentityHashMap<>());
+    private Texture.MinFilter defaultMinFilter;
+    private Texture.MagFilter defaultMagFilter;
     private final ViewCull viewCull = new ViewCull();
     private final Quaternion objectRotation = new Quaternion();
     private final InstancedBatchingPolicy instancedBatchingPolicy = new InstancedBatchingPolicy();
@@ -423,7 +424,15 @@ public abstract class MapRenderer {
             }
         }
         Geometry v = spriteFactory.newObjectSprite(obj);
-        v.setMaterial(materialFactory.newMaterial());
+        Material material = materialFactory.newMaterial();
+        if (obj.getShape() == ObjectShape.TILE && tiledMap.getOrientation() == Orientation.ISOMETRIC) {
+            // The object layer already sorts these flat sprites against whole models.
+            // A model's own depth buffer must not punch holes in a later sprite,
+            // nor should a sprite clip a model drawn in front of it.
+            material.getAdditionalRenderState().setDepthTest(false);
+            material.getAdditionalRenderState().setDepthWrite(false);
+        }
+        v.setMaterial(material);
         v.setUserData("ngengine.world2d.shape", obj.getShape().ordinal());
 
         v.setUserData("ngengine.world2d.gid", obj.getTile()!=null? obj.getTile().getGid() : -1);
@@ -739,8 +748,30 @@ public abstract class MapRenderer {
         }
         preferTextureArraysForTilesets = prefer;
         instancedSourceCache.clear();
-        filteredImageCollections.clear();
+        preparedImages.clear();
         invalidateTexturePreparedVisuals();
+    }
+
+    public Texture.MinFilter getDefaultMinFilter() {
+        return defaultMinFilter;
+    }
+
+    /** Null restores automatic selection based on atlas layout and mipmap support. */
+    public void setDefaultMinFilter(Texture.MinFilter filter) {
+        if (defaultMinFilter == filter) return;
+        defaultMinFilter = filter;
+        for (InstancedTilesetSource source : instancedSourceCache.values()) refreshFilters(source);
+    }
+
+    public Texture.MagFilter getDefaultMagFilter() {
+        return defaultMagFilter;
+    }
+
+    /** Null restores bilinear magnification. Per-tileset overrides take precedence. */
+    public void setDefaultMagFilter(Texture.MagFilter filter) {
+        if (defaultMagFilter == filter) return;
+        defaultMagFilter = filter;
+        for (InstancedTilesetSource source : instancedSourceCache.values()) refreshFilters(source);
     }
 
     /**
@@ -768,6 +799,7 @@ public abstract class MapRenderer {
         etc2Supported = etc2;
         astcSupported = astc;
         instancedSourceCache.clear();
+        preparedImages.clear();
         invalidateTexturePreparedVisuals();
     }
 
@@ -983,6 +1015,8 @@ public abstract class MapRenderer {
     public void render(Listener listener, float tpf, PovRenderer pov, Renderer renderer) {
         if (tiledMap == null) return;
         renderFrame++;
+        // A tileset may be edited after static geometry has been batched.
+        for (InstancedTilesetSource source : instancedSourceCache.values()) refreshFilters(source);
         instancedRebatchesThisFrame = 0;
         ViewPort viewPort = pov != null ? pov.getSceneViewPort() : null;
         Camera camera = viewPort != null ? viewPort.getCamera() : null;
@@ -1177,8 +1211,8 @@ public abstract class MapRenderer {
     }
 
     private Vector2f getLayerRenderOffset(TiledLayer layer) {
-        float x = layer.getRenderOffsetX();
-        float y = layer.getRenderOffsetY();
+        float x = layer.getRenderPixelOffsetX();
+        float y = layer.getRenderPixelOffsetY();
         if (currentCamera != null) {
             x += (float) ((1.0 - layer.getRenderParallaxX())
                     * (currentCamera.getLocation().x + tiledMap.getParallaxOriginX()));
@@ -2015,6 +2049,7 @@ public abstract class MapRenderer {
     private InstancedTilesetSource getTilesetSource(Tileset tileset, boolean arrayRequired) {
         InstancedTilesetSource source = instancedSourceCache.get(tileset);
         if (source != null) {
+            refreshFilters(source);
             if (arrayRequired && !source.imageBased && !source.arrayBased
                     && !source.normalizationAttempted) {
                 prepareImageCollectionSource(source, true);
@@ -2025,6 +2060,7 @@ public abstract class MapRenderer {
         source = new InstancedTilesetSource();
         source.tileset = tileset;
         source.imageBased = tileset.isImageBased();
+        refreshFilters(source);
         if (source.imageBased) {
             prepareAtlasTilesetSource(source);
         } else {
@@ -2054,8 +2090,8 @@ public abstract class MapRenderer {
                         source.setLayer(tile.getId(), tile.getId());
                     }
                 }
-                configureArrayTexture(prebuiltArray);
-                source.textureArray = prebuiltArray;
+                source.textureArray = (TextureArray) textureView(prebuiltArray);
+                configureTexture(source, source.textureArray, false);
                 source.arrayBased = true;
                 source.imageWidth = arrayImage.getWidth();
                 source.imageHeight = arrayImage.getHeight();
@@ -2072,7 +2108,8 @@ public abstract class MapRenderer {
         Image atlas = source.texture.getImage();
         source.imageWidth = atlas.getWidth();
         source.imageHeight = atlas.getHeight();
-        configureAtlasTexture(source.texture);
+        source.texture = textureView(source.texture);
+        configureTexture(source, source.texture, true);
         if (!preferTextureArraysForTilesets) {
             source.arrayFailureReason = "Texture arrays are disabled for tilesets";
             return;
@@ -2117,7 +2154,7 @@ public abstract class MapRenderer {
             return;
         }
         TextureArray array = new TextureArray(layers);
-        configureArrayTexture(array);
+        configureTexture(source, array, false);
         source.textureArray = array;
         source.arrayBased = true;
         source.imageWidth = layers.get(0).getWidth();
@@ -2143,7 +2180,6 @@ public abstract class MapRenderer {
                 source.arrayFailureReason = "Image collection tile " + tile.getId() + " has no loaded image";
                 return;
             }
-            configureIndependentTexture(texture);
             Image image = texture.getImage();
             maxWidth = Math.max(maxWidth, image.getWidth());
             maxHeight = Math.max(maxHeight, image.getHeight());
@@ -2155,14 +2191,14 @@ public abstract class MapRenderer {
             return;
         }
 
-        if (!textureArraysSupported) {
+        if (!preferTextureArraysForTilesets || !textureArraysSupported) {
             source.arrayFailureReason = "The active renderer does not support texture arrays";
             return;
         }
 
         if (compatibleArrayImages(images) && supportsArrayFormat(images.get(0).getFormat())) {
             source.textureArray = new TextureArray(images);
-            configureArrayTexture(source.textureArray);
+            configureTexture(source, source.textureArray, false);
             source.arrayBased = true;
             source.imageWidth = maxWidth;
             source.imageHeight = maxHeight;
@@ -2181,7 +2217,7 @@ public abstract class MapRenderer {
             return;
         }
         source.textureArray = new TextureArray(normalized);
-        configureArrayTexture(source.textureArray);
+        configureTexture(source, source.textureArray, false);
         source.arrayBased = true;
         source.imageWidth = maxWidth;
         source.imageHeight = maxHeight;
@@ -2273,30 +2309,39 @@ public abstract class MapRenderer {
         }
     }
 
-    private static void configureAtlasTexture(Texture texture) {
-        texture.setWrap(Texture.WrapMode.EdgeClamp);
-        texture.setMinFilter(Texture.MinFilter.BilinearNoMipMaps);
-        texture.setMagFilter(Texture.MagFilter.Bilinear);
+    // Each POV owns its sampler settings. Two tilesets in one batch can also bind
+    // the same pixels with different GL sampler state, which is tracked on Image.
+    private Texture textureView(Texture original) {
+        Texture view = original.clone();
+        Image image = original.getImage();
+        if (image != null && !preparedImages.add(image)) view.setImage(image.clone());
+        return view;
     }
 
-    private static void configureIndependentTexture(Texture texture) {
-        texture.setWrap(Texture.WrapMode.EdgeClamp);
-        Image image = texture.getImage();
-        boolean mipmapsSupported = image != null && (!image.getFormat().isCompressed() || image.hasMipmaps());
-        texture.setMinFilter(mipmapsSupported
-                ? Texture.MinFilter.Trilinear
-                : Texture.MinFilter.BilinearNoMipMaps);
-        texture.setMagFilter(Texture.MagFilter.Bilinear);
+    private void refreshFilters(InstancedTilesetSource source) {
+        Texture.MinFilter min = source.tileset.getMinFilter();
+        Texture.MagFilter mag = source.tileset.getMagFilter();
+        if (min == null) min = defaultMinFilter;
+        if (mag == null) mag = defaultMagFilter;
+        if (source.minFilter == min && source.magFilter == mag) return;
+        source.minFilter = min;
+        source.magFilter = mag;
+        if (source.texture != null) configureTexture(source, source.texture, true);
+        if (source.textureArray != null) configureTexture(source, source.textureArray, false);
+        for (Texture texture : source.independentTextures.values()) configureTexture(source, texture, false);
     }
 
-    private static void configureArrayTexture(TextureArray texture) {
+    private static void configureTexture(InstancedTilesetSource source, Texture texture, boolean atlas) {
         texture.setWrap(Texture.WrapMode.EdgeClamp);
         Image image = texture.getImage();
-        boolean mipmapsSupported = !image.getFormat().isCompressed() || image.hasMipmaps();
-        texture.setMinFilter(mipmapsSupported
-                ? Texture.MinFilter.Trilinear
-                : Texture.MinFilter.BilinearNoMipMaps);
-        texture.setMagFilter(Texture.MagFilter.Bilinear);
+        Texture.MinFilter min = source.minFilter;
+        if (min == null) min = atlas ? Texture.MinFilter.BilinearNoMipMaps : Texture.MinFilter.Trilinear;
+        if (min.usesMipMapLevels() && (image == null || (image.getFormat().isCompressed() && !image.hasMipmaps()))) {
+            min = min == Texture.MinFilter.NearestNearestMipMap || min == Texture.MinFilter.NearestLinearMipMap
+                    ? Texture.MinFilter.NearestNoMipMaps : Texture.MinFilter.BilinearNoMipMaps;
+        }
+        texture.setMinFilter(min);
+        texture.setMagFilter(source.magFilter == null ? Texture.MagFilter.Bilinear : source.magFilter);
     }
 
     /**
@@ -2319,7 +2364,7 @@ public abstract class MapRenderer {
         }
 
         Tileset tileset = visualTile.getTileset();
-        InstancedTilesetSource source = preferTextureArraysForTilesets && tileset != null
+        InstancedTilesetSource source = tileset != null
                 ? getPreferredTilesetSource(tileset) : null;
         int arrayLayer = source != null ? source.getLayer(visualTile.getId()) : -1;
         if (source != null && source.arrayBased && arrayLayer >= 0) {
@@ -2338,16 +2383,23 @@ public abstract class MapRenderer {
             return;
         }
 
-        if (tileset != null) {
-            configureImageCollectionTextures(tileset);
+        Texture visualTexture = source != null && source.imageBased ? source.texture : tileTexture(visualTile);
+        if (source != null && !source.imageBased && visualTexture != null) {
+            Texture view = source.independentTextures.get(visualTexture);
+            if (view == null) {
+                view = textureView(visualTexture);
+                configureTexture(source, view, false);
+                source.independentTextures.put(visualTexture, view);
+            }
+            visualTexture = view;
         }
-        Texture visualTexture = renderedTileTexture(visualTile);
         MatParam colorMap = material.getParam(MaterialConst.COLOR_MAP);
         if (material.getParam(MaterialConst.COLOR_ARRAY) != null
                 || colorMap == null || colorMap.getValue() != visualTexture) {
             clearMaterialParam(material, MaterialConst.COLOR_ARRAY);
             clearMaterialParam(material, MaterialConst.TILE_LAYER);
             materialFactory.setTile(material, visualTile);
+            if (visualTexture != null) material.setTexture(MaterialConst.COLOR_MAP, visualTexture);
         }
         if (tileset != null && tileset.isImageBased()) {
             Vector2f position;
@@ -2364,28 +2416,9 @@ public abstract class MapRenderer {
         }
     }
 
-    private static Texture renderedTileTexture(Tile tile) {
-        Tileset tileset = tile.getTileset();
-        TiledImageEntity image = tileset != null && tileset.isImageBased()
-                ? tileset.getImage() : tile.getImage();
-        return image != null ? image.getTexture() : null;
-    }
-
     private static void clearMaterialParam(Material material, String name) {
         if (material.getParam(name) != null) {
             material.clearParam(name);
-        }
-    }
-
-    private void configureImageCollectionTextures(Tileset tileset) {
-        if (tileset.isImageBased() || !filteredImageCollections.add(tileset)) {
-            return;
-        }
-        for (Tile collectionTile : tileset) {
-            Texture texture = tileTexture(collectionTile);
-            if (texture != null) {
-                configureIndependentTexture(texture);
-            }
         }
     }
 

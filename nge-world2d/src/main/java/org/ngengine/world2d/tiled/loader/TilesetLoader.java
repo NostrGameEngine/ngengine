@@ -36,6 +36,7 @@ import com.jme3.asset.AssetInfo;
 import com.jme3.asset.AssetKey;
 import com.jme3.asset.AssetLoadException;
 import com.jme3.asset.AssetManager;
+import com.jme3.texture.Texture;
 import org.ngengine.world2d.tiled.animation.Animation;
 import org.ngengine.world2d.tiled.animation.Frame;
 import org.ngengine.world2d.tiled.core.*;
@@ -176,6 +177,8 @@ public final class TilesetLoader {
         tileset.setFillMode(fillMode);
         Map<String, Object> properties = propertiesLoader.readProperties(node);
         tileset.setProperties(properties);
+        tileset.setMinFilter(readFilter(properties, "nge.minFilter", Texture.MinFilter.values()));
+        tileset.setMagFilter(readFilter(properties, "nge.magFilter", Texture.MagFilter.values()));
         boolean metadataOnlyAtlas = Boolean.TRUE.equals(properties.get(METADATA_ONLY_ATLAS));
 
         for (XmlNode child : node.getChildNodes()) {
@@ -228,6 +231,17 @@ public final class TilesetLoader {
         }
 
         return tileset;
+    }
+
+    private static <T extends Enum<T>> T readFilter(Map<String, Object> properties, String key, T[] filters) {
+        Object value = properties.get(key);
+        if (value == null) return null;
+        String name = value.toString().trim();
+        for (T filter : filters) {
+            if (filter.name().equalsIgnoreCase(name)) return filter;
+        }
+        logger.warning("Ignoring unknown tileset filter " + key + ": " + name);
+        return null;
     }
 
     private void readImage(Tileset tileset, XmlNode node, boolean metadataOnly) {

@@ -33,6 +33,7 @@
 package org.ngengine.world2d;
 
 import java.util.Locale;
+import java.util.function.Consumer;
 import java.util.logging.Logger;
 
 import com.jme3.bounding.BoundingBox;
@@ -58,6 +59,7 @@ import org.ngengine.world2d.box2d.TiledPhysicsComponent;
 import org.ngengine.world2d.tiled.components.fragments.TiledEntityLogicFragment;
 import org.ngengine.world2d.tiled.core.TiledBase;
 import org.ngengine.world2d.tiled.core.entity.TiledObjectEntity;
+import org.ngengine.world2d.tiled.renderer.MapRenderer;
 import org.ngengine.world2d.tiled.util.CoordinateSystem;
 
 /**
@@ -81,6 +83,7 @@ public class TiledViewRenderComponent extends AbstractComponent implements PovRe
     private ViewPort viewPort;
     private ViewPort guiViewPort;
     private TiledWorld2d registeredWorld;
+    private Consumer<MapRenderer> rendererSetup;
     private final Vector3f targetCameraLoc = new Vector3f();
     private final Vector3f smoothCameraLoc = new Vector3f();
     private final Vector3f previousTargetCameraLoc = new Vector3f();
@@ -144,6 +147,13 @@ public class TiledViewRenderComponent extends AbstractComponent implements PovRe
         return this;
     }
 
+    /** Configure this view's renderer when the camera registers with a world. */
+    public TiledViewRenderComponent setRendererSetup(Consumer<MapRenderer> setup) {
+        rendererSetup = setup;
+        if (setup != null && registeredWorld != null) setup.accept(registeredWorld.getRenderer(this));
+        return this;
+    }
+
     /**
      * Registers this POV with the current tiled world when the component is enabled.
      */
@@ -178,6 +188,7 @@ public class TiledViewRenderComponent extends AbstractComponent implements PovRe
         copy.pixelSnap = pixelSnap;
         copy.cameraZoom = cameraZoom;
         copy.cameraZoomOverridden = cameraZoomOverridden;
+        copy.rendererSetup = rendererSetup;
         return copy;
     }
 
@@ -392,6 +403,7 @@ public class TiledViewRenderComponent extends AbstractComponent implements PovRe
         }
         registeredWorld = world;
         registeredWorld.registerPovRenderer(this);
+        if (rendererSetup != null) rendererSetup.accept(registeredWorld.getRenderer(this));
     }
 
     /**

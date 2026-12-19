@@ -36,6 +36,7 @@ import java.util.*;
 import java.util.logging.Logger;
 
 import com.jme3.math.Vector2f;
+import com.jme3.texture.Texture;
 
 import org.ngengine.world2d.tiled.core.TiledBase;
 import org.ngengine.world2d.tiled.core.TiledTerrain;
@@ -152,6 +153,8 @@ public class Tileset extends TiledBase implements Iterable<Tile> {
 
     // tileset image, in case image-based tileset
     private TiledImageEntity image;
+    private Texture.MinFilter minFilter;
+    private Texture.MagFilter magFilter;
     private String imageSource;
 
     private TiledTransformations transformations;
@@ -281,6 +284,24 @@ public class Tileset extends TiledBase implements Iterable<Tile> {
 
     public void setImage(TiledImageEntity image) {
         this.image = image;
+    }
+
+    public Texture.MinFilter getMinFilter() {
+        return minFilter;
+    }
+
+    /** Pass null to inherit the map renderer's minification filter. */
+    public void setMinFilter(Texture.MinFilter minFilter) {
+        this.minFilter = minFilter;
+    }
+
+    public Texture.MagFilter getMagFilter() {
+        return magFilter;
+    }
+
+    /** Pass null to inherit the map renderer's magnification filter. */
+    public void setMagFilter(Texture.MagFilter magFilter) {
+        this.magFilter = magFilter;
     }
 
     public String getImageSource() {

@@ -35,6 +35,7 @@ package org.ngengine.world2d.tiled.renderer;
 import com.jme3.texture.Texture;
 import com.jme3.texture.TextureArray;
 import java.util.Arrays;
+import java.util.IdentityHashMap;
 import org.ngengine.world2d.tiled.core.tileset.Tileset;
 
 /**
@@ -49,6 +50,9 @@ final class InstancedTilesetSource {
     int imageHeight;
     Texture texture;
     TextureArray textureArray;
+    final IdentityHashMap<Texture, Texture> independentTextures = new IdentityHashMap<>();
+    Texture.MinFilter minFilter;
+    Texture.MagFilter magFilter;
     String arrayFailureReason;
     boolean normalizationAttempted;
     private int[] layerByTileId = new int[0];

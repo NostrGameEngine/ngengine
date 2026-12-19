@@ -34,6 +34,7 @@ package org.ngengine.world2d.tiled.renderer;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -66,6 +67,47 @@ import org.ngengine.world2d.tiled.renderer.factory.DefaultMaterialFactory;
 import org.ngengine.world2d.tiled.renderer.factory.DefaultSpriteFactory;
 
 public class TilesetTexturePreparationTest {
+
+    @Test
+    public void changingFiltersKeepsThePreparedArrayAndResolvesEachOverrideIndependently() {
+        MapRenderer renderer = renderer();
+        Tileset tileset = atlasTileset();
+        TextureArray array = renderer.getPreferredTilesetSource(tileset).textureArray;
+        renderer.setDefaultMagFilter(Texture.MagFilter.Nearest);
+        assertEquals(Texture.MagFilter.Nearest, array.getMagFilter());
+        tileset.setMagFilter(Texture.MagFilter.Bilinear);
+        renderer.setDefaultMinFilter(Texture.MinFilter.NearestNoMipMaps);
+        assertEquals(Texture.MinFilter.NearestNoMipMaps, array.getMinFilter());
+        assertEquals(Texture.MagFilter.Bilinear, array.getMagFilter());
+        tileset.setMagFilter(null);
+        tileset.setMinFilter(Texture.MinFilter.BilinearNoMipMaps);
+        assertSame(array, renderer.getPreferredTilesetSource(tileset).textureArray);
+        assertEquals(Texture.MagFilter.Nearest, array.getMagFilter());
+        assertEquals(Texture.MinFilter.BilinearNoMipMaps, array.getMinFilter());
+        tileset.setMinFilter(null);
+        renderer.setDefaultMinFilter(null);
+        renderer.setDefaultMagFilter(null);
+        assertEquals(Texture.MinFilter.Trilinear, array.getMinFilter());
+        assertEquals(Texture.MagFilter.Bilinear, array.getMagFilter());
+    }
+
+    @Test
+    public void sharedAtlasHasIndependentSamplerStateEvenInTheSameBatch() {
+        MapRenderer renderer = renderer();
+        renderer.setPreferTextureArraysForTilesets(false);
+        renderer.setDefaultMagFilter(Texture.MagFilter.Nearest);
+        Tileset a = atlasTileset();
+        Tileset b = atlasTileset();
+        b.setImage(a.getImage());
+        b.setMagFilter(Texture.MagFilter.Bilinear);
+        Texture first = renderer.getPreferredTilesetSource(a).texture;
+        Texture second = renderer.getPreferredTilesetSource(b).texture;
+        assertNotSame(first.getImage(), second.getImage());
+        assertSame(first.getImage().getData(0), second.getImage().getData(0));
+        assertEquals(Texture.MagFilter.Nearest, first.getMagFilter());
+        assertEquals(Texture.MagFilter.Bilinear, second.getMagFilter());
+        assertEquals(Texture.MagFilter.Bilinear, a.getImage().getTexture().getMagFilter());
+    }
 
     @Test
     public void atlasIsSplitIntoMipmappedLayersByDefault() {
@@ -121,6 +163,8 @@ public class TilesetTexturePreparationTest {
 
         assertTrue(source.arrayBased);
         assertEquals(0, fallbackLoads.get());
+        renderer.setDefaultMagFilter(Texture.MagFilter.Nearest);
+        assertEquals(Texture.MagFilter.Nearest, source.textureArray.getMagFilter());
         assertNull(source.texture);
 
         AssetManager assets = JmeSystem.newAssetManager(
@@ -141,7 +185,9 @@ public class TilesetTexturePreparationTest {
 
         assertNull(preview.getParam(MaterialConst.COLOR_ARRAY));
         assertEquals(1, fallbackLoads.get());
-        assertSame(image.getTexture(), preview.getParam(MaterialConst.COLOR_MAP).getValue());
+        Texture fallback = (Texture) preview.getParam(MaterialConst.COLOR_MAP).getValue();
+        assertSame(image.getTexture().getImage(), fallback.getImage());
+        assertEquals(Texture.MagFilter.Nearest, fallback.getMagFilter());
     }
 
     @Test
@@ -193,7 +239,15 @@ public class TilesetTexturePreparationTest {
 
         assertFalse(source.arrayBased);
         assertNotNull(source.arrayFailureReason);
-        assertEquals(Texture.MinFilter.Trilinear, tile.getImage().getTexture().getMinFilter());
+        AssetManager assets = JmeSystem.newAssetManager(
+                TilesetTexturePreparationTest.class.getResource("/com/jme3/asset/Desktop.cfg"));
+        DefaultMaterialFactory materials = new DefaultMaterialFactory(assets);
+        Material preview = materials.newMaterial();
+        renderer.setDefaultMagFilter(Texture.MagFilter.Nearest);
+        renderer.applyRenderedTileMaterial(materials, preview, tile, null);
+        Texture texture = (Texture) preview.getParam(MaterialConst.COLOR_MAP).getValue();
+        assertEquals(Texture.MinFilter.Trilinear, texture.getMinFilter());
+        assertEquals(Texture.MagFilter.Nearest, texture.getMagFilter());
     }
 
     @Test
