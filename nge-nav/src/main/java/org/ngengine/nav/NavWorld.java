@@ -50,6 +50,8 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
+import java.util.function.BiConsumer;
+import java.util.function.Supplier;
 
 /**
  * Shared geometry and published pages. Mutation belongs to the scene/physics owner;
@@ -85,6 +87,11 @@ public final class NavWorld implements AutoCloseable {
     private long revision;
     private long serial;
     private long epoch;
+    private int batchDepth;
+    private boolean publicationPending;
+    private boolean surfacesChanged;
+    private boolean geometryChanged;
+    private boolean generationTurn;
 
     public NavWorld(NavSettings settings) {
         this(settings, false, null, null, 0);
@@ -136,19 +143,7 @@ public final class NavWorld implements AutoCloseable {
             ownedPlanning = Executors.newFixedThreadPool(workers, factory);
             generationExecutor = ownedGeneration;
             planningExecutor = ownedPlanning;
-            for (int i = 0; i < workers; i++) ownedPlanning.execute(() -> {
-                while (!closed) {
-                    Runnable task = planningQueue.poll();
-                    if (task == null) {
-                        try {
-                            Thread.sleep(1);
-                        } catch (InterruptedException exception) {
-                            Thread.currentThread().interrupt();
-                            return;
-                        }
-                    } else task.run();
-                }
-            });
+            // Submit on demand; idle worlds do not need a polling loop.
         } else {
             ownedGeneration = ownedPlanning = null;
             generationExecutor = generation;
@@ -175,6 +170,11 @@ public final class NavWorld implements AutoCloseable {
     /** Returns a snapshot of the immutable loaded chunks, for diagnostics and tooling. */
     public NavChunk[] getLoadedChunks() {
         return snapshot.chunks.clone();
+    }
+
+    /** Whether a manual world needs another cooperative pump. */
+    public boolean hasQueuedWork() {
+        return planningContinuation != null || !planningQueue.isEmpty() || !generationQueue.isEmpty();
     }
 
     public int getPendingBuildCount() {
@@ -221,7 +221,7 @@ public final class NavWorld implements AutoCloseable {
             dirty.remove(key);
             versions.remove(key);
             boolean pending = pages.remove(key) == null;
-            imported.remove(key);
+            if (imported.remove(key) != null) geometryChanged = true;
             NavLayer owner = importedOwners.remove(key);
             if (owner != null) owner.importedPages.remove(key);
             publish(false);
@@ -253,6 +253,7 @@ public final class NavWorld implements AutoCloseable {
             importedOwners.put(key, owner);
             owner.importedPages.add(key);
         }
+        geometryChanged = true;
         imported.put(key, page);
         pages.put(key, new NavChunk(key, nextSerial(), settings, page.nodes, page.cells, page.nodeCount, page.geometry));
         publish(false);
@@ -278,10 +279,6 @@ public final class NavWorld implements AutoCloseable {
         if (links.remove(link)) publish(true);
     }
 
-    /**
-     * Runs at most this many queued tasks on the caller. Useful with a platform task pump.
-     * A task is one tile build or one bounded search, so call outside the render loop.
-     */
     public synchronized void retryBuilds() {
         requireOpen();
         failure = null;
@@ -292,14 +289,34 @@ public final class NavWorld implements AutoCloseable {
         scheduleBuilds();
     }
 
+    /** Applies changes as one publication; intermediate state is invisible to readers.
+     * Changes already made are published even when the caller throws. */
+    public synchronized void batch(Runnable changes) {
+        requireOpen();
+        batchDepth++;
+        try {
+            changes.run();
+        } finally {
+            if (--batchDepth == 0 && !closed) {
+                if (publicationPending) publish(!surfacesChanged);
+                scheduleBuilds();
+            }
+        }
+    }
+
+    /** Runs up to maxJobs queued tasks on the caller, outside the render loop. */
     public int pump(int maxJobs) {
         if (maxJobs < 0) throw new IllegalArgumentException("Negative job budget");
         int completed = 0;
         while (completed < maxJobs) {
-            Runnable task = planningContinuation;
-            planningContinuation = null;
-            if (task == null) task = planningQueue.poll();
-            if (task == null) task = generationQueue.poll();
+            Runnable task = generationTurn ? generationQueue.poll() : null;
+            if (task == null) {
+                task = planningContinuation;
+                planningContinuation = null;
+                if (task == null) task = planningQueue.poll();
+                generationTurn = task != null;
+                if (task == null) task = generationQueue.poll();
+            } else generationTurn = false;
             if (task == null) break;
             task.run();
             completed++;
@@ -389,6 +406,36 @@ public final class NavWorld implements AutoCloseable {
         NavQuery query = queries.get();
         query.bind(current, view);
         try {
+            // Every node has two equally likely slots. Reject invalid slots rather
+            // than biasing the result toward small chunks or single-mode surfaces.
+            if (current.nodeEnds.length == 0) return false;
+            long slots = current.nodeEnds[current.nodeEnds.length - 1] * 2;
+            if (slots == 0) return false;
+            for (int attempt = 0; attempt < 32; attempt++) {
+                seed += 0x9e3779b97f4a7c15L;
+                long slot = Long.remainderUnsigned(mix(seed), slots);
+                long index = slot >>> 1;
+                int low = 0, high = current.nodeEnds.length - 1;
+                while (low < high) {
+                    int mid = (low + high) >>> 1;
+                    if (index < current.nodeEnds[mid]) high = mid;
+                    else low = mid + 1;
+                }
+                NavChunk chunk = current.chunks[low];
+                int node = (int) (index - (low == 0 ? 0 : current.nodeEnds[low - 1]));
+                boolean fly = chunk.face(node) == 6;
+                if (fly && (slot & 1) != 0) continue;
+                NavMode mode = fly ? NavMode.FLY : (slot & 1) == 0 ? NavMode.WALK : NavMode.CLIMB;
+                if (!view.allows(mode)) continue;
+                long ref = NavSnapshot.reference(chunk, node, mode);
+                if (query.admitted(ref)) {
+                    try (TempVars vars = TempVars.get()) {
+                        query.pose(ref, store, vars.vect1);
+                        return true;
+                    }
+                }
+            }
+            // Sparse or fully blocked worlds still require a definitive answer.
             long chosen = 0, seen = 0;
             for (NavChunk chunk : current.chunks) for (int node = 0; node < chunk.nodeCount; node++) {
                 for (int choice = 0; choice < (chunk.face(node) == 6 ? 1 : 2); choice++) {
@@ -396,10 +443,7 @@ public final class NavWorld implements AutoCloseable {
                     long ref = NavSnapshot.reference(chunk, node, mode);
                     if (!view.allows(mode) || !query.admitted(ref)) continue;
                     seed += 0x9e3779b97f4a7c15L;
-                    long random = seed;
-                    random = (random ^ random >>> 30) * 0xbf58476d1ce4e5b9L;
-                    random = (random ^ random >>> 27) * 0x94d049bb133111ebL;
-                    random ^= random >>> 31;
+                    long random = mix(seed);
                     if (Long.remainderUnsigned(random, ++seen) == 0) chosen = ref;
                 }
             }
@@ -413,29 +457,104 @@ public final class NavWorld implements AutoCloseable {
         }
     }
 
+    private static long mix(long value) {
+        value = (value ^ value >>> 30) * 0xbf58476d1ce4e5b9L;
+        value = (value ^ value >>> 27) * 0x94d049bb133111ebL;
+        return value ^ value >>> 31;
+    }
+
     boolean canPlan() {
         return !closed && planningCount.get() < settings.maxPendingJobs;
     }
 
     boolean plan(BooleanSupplier task) {
+        return schedule(task, false);
+    }
+
+    private boolean schedule(BooleanSupplier task, boolean singleShot) {
         if (closed) return false;
         if (planningCount.incrementAndGet() > settings.maxPendingJobs) {
             planningCount.decrementAndGet();
             return false;
         }
-        planningQueue.offer(new Runnable() {
+        Runnable job = new Runnable() {
             @Override
             public void run() {
+                // A guidance job may itself enqueue a route, even with capacity one.
+                // Its worker is already bounded by the pool, so release the queue slot.
+                if (singleShot) planningCount.decrementAndGet();
                 boolean done = true;
                 try {
                     if (!closed) done = task.getAsBoolean();
                     if (!done) planningContinuation = this;
                 } finally {
-                    if (done) planningCount.decrementAndGet();
+                    if (done && !singleShot) planningCount.decrementAndGet();
                 }
             }
-        });
+        };
+        if (ownedPlanning == null) planningQueue.offer(job);
+        else {
+            try {
+                ownedPlanning.execute(job);
+            } catch (RejectedExecutionException rejected) {
+                planningCount.decrementAndGet();
+                return false;
+            }
+        }
         return true;
+    }
+
+    /**
+     * Queues work against published data. Pass runner::enqueue for delivery on the game loop.
+     * A false return means the queue is full or the world has closed. Closing suppresses
+     * outstanding callbacks. In manual mode work runs on the thread pumping the queue.
+     */
+    public <T> boolean submit(Supplier<T> work, Executor delivery, BiConsumer<T, RuntimeException> callback) {
+        Objects.requireNonNull(work);
+        Objects.requireNonNull(delivery);
+        Objects.requireNonNull(callback);
+        return schedule(() -> {
+            T result;
+            try {
+                result = work.get();
+            } catch (RuntimeException error) {
+                if (!closed) delivery.execute(() -> { if (!closed) callback.accept(null, error); });
+                return true;
+            }
+            if (!closed) delivery.execute(() -> { if (!closed) callback.accept(result, null); });
+            return true;
+        }, true);
+    }
+
+    boolean findPathAsync(NavView view, Vector3f from, Vector3f to, Executor delivery,
+            BiConsumer<NavPath, RuntimeException> callback) {
+        if (!hasPlanningSlices()) return submit(() -> findPath(view, from, to), delivery, callback);
+        Objects.requireNonNull(delivery);
+        Objects.requireNonNull(callback);
+        return plan(new BooleanSupplier() {
+            private NavSnapshot current;
+
+            @Override
+            public boolean getAsBoolean() {
+                NavPath path;
+                try {
+                    boolean first = current == null;
+                    if (first) {
+                        validatePosition(from);
+                        validatePosition(to);
+                        current = snapshot;
+                    }
+                    path = searchSlice(current, view, from, to, null, Vector3f.ZERO, Vector3f.ZERO, first);
+                    if (path == null) return false;
+                } catch (RuntimeException error) {
+                    releasePlanningSlice();
+                    if (!closed) delivery.execute(() -> { if (!closed) callback.accept(null, error); });
+                    return true;
+                }
+                if (!closed) delivery.execute(() -> { if (!closed) callback.accept(path, null); });
+                return true;
+            }
+        });
     }
 
     /**
@@ -504,6 +623,7 @@ public final class NavWorld implements AutoCloseable {
         Objects.requireNonNull(geometry, "geometry");
         include(geometry);
         NavSource source = new NavSource(layer, geometry);
+        geometryChanged = true;
         layer.sources.add(source);
         if ((geometry.flags & NavGeometry.MOVABLE_OBSTACLE) != 0) { publish(true); scheduleBuilds(); } else invalidate(geometry, null);
         return source;
@@ -516,6 +636,7 @@ public final class NavWorld implements AutoCloseable {
         Objects.requireNonNull(geometry, "geometry");
         include(geometry);
         NavGeometry previous = source.geometry;
+        geometryChanged = true;
         source.geometry = geometry;
         if ((previous.flags & geometry.flags & NavGeometry.MOVABLE_OBSTACLE) != 0) { publish(true); scheduleBuilds(); } else invalidate(previous, geometry);
     }
@@ -524,6 +645,7 @@ public final class NavWorld implements AutoCloseable {
         if (closed || source.removed) return;
         if (!source.removed) {
             source.removed = true;
+            geometryChanged = true;
             source.layer.sources.remove(source);
             if ((source.geometry.flags & NavGeometry.MOVABLE_OBSTACLE) != 0) publish(true); else invalidate(source.geometry, null);
         }
@@ -532,6 +654,7 @@ public final class NavWorld implements AutoCloseable {
     synchronized void detach(NavLayer layer) {
         if (closed) return;
         if (!layer.attached) return;
+        geometryChanged = true;
         layer.attached = false;
         layers.remove(layer.name);
         // Sources disappear together; invalidate before any rebuild can publish old data.
@@ -627,7 +750,7 @@ public final class NavWorld implements AutoCloseable {
     private boolean scheduling;
 
     private void scheduleBuilds() {
-        if (scheduling) return;
+        if (scheduling || batchDepth != 0) return;
         scheduling = true;
         try {
             while (!closed && activeBuilds < settings.maxPendingJobs && !dirty.isEmpty()) {
@@ -636,7 +759,8 @@ public final class NavWorld implements AutoCloseable {
                 long version = versions.get(key), identity = nextSerial();
                 ArrayList<NavGeometry> geometry = new ArrayList<>();
                 for (NavLayer layer : layers.values()) if (layer.attached) {
-                    for (NavSource source : layer.sources) if (overlaps(key, source.geometry)) geometry.add(source.geometry);
+                    for (NavSource source : layer.sources) if ((source.geometry.flags & NavGeometry.MOVABLE_OBSTACLE) == 0
+                            && overlaps(key, source.geometry)) geometry.add(source.geometry);
                 }
                 for (NavChunk page : imported.values()) for (NavGeometry source : page.geometry) {
                     if (overlaps(key, source) && !geometry.contains(source)) geometry.add(source);
@@ -696,19 +820,25 @@ public final class NavWorld implements AutoCloseable {
     }
 
     private void publish(boolean preserveSurfaces) {
-        LinkedHashSet<NavGeometry> geometry = new LinkedHashSet<>();
-        for (NavLayer layer : layers.values()) if (layer.attached) for (NavSource source : layer.sources) geometry.add(
-            source.geometry
-        );
-        for (NavChunk chunk : imported.values()) for (NavGeometry source : chunk.geometry) geometry.add(source);
-        snapshot =
-            new NavSnapshot(
-                ++revision,
-                preserveSurfaces ? snapshot.surfaceRevision : revision,
-                pages.values().toArray(new NavChunk[0]),
-                geometry.toArray(new NavGeometry[0]),
-                links.toArray(new NavLink[0])
-            );
+        if (batchDepth != 0) {
+            publicationPending = true;
+            surfacesChanged |= !preserveSurfaces;
+            return;
+        }
+        publicationPending = surfacesChanged = false;
+        NavGeometry[] sources = snapshot.geometry;
+        if (geometryChanged) {
+            LinkedHashSet<NavGeometry> geometry = new LinkedHashSet<>();
+            for (NavLayer layer : layers.values()) if (layer.attached) {
+                for (NavSource source : layer.sources) geometry.add(source.geometry);
+            }
+            for (NavChunk chunk : imported.values()) for (NavGeometry source : chunk.geometry) geometry.add(source);
+            sources = geometry.toArray(new NavGeometry[0]);
+            geometryChanged = false;
+        }
+        snapshot = new NavSnapshot(++revision, preserveSurfaces ? snapshot.surfaceRevision : revision,
+                preserveSurfaces ? snapshot.chunks : pages.values().toArray(new NavChunk[0]),
+                sources, links.toArray(new NavLink[0]), snapshot);
     }
 
     private long nextSerial() {

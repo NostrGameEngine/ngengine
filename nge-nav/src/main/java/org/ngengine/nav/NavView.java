@@ -35,7 +35,9 @@ package org.ngengine.nav;
 import com.jme3.math.FastMath;
 import com.jme3.math.Vector3f;
 import java.util.Arrays;
+import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.BiConsumer;
 
 /**
  * Immutable actor policy over shared navigation geometry.
@@ -162,6 +164,30 @@ public final class NavView {
 
     public float getSpeed(NavMode mode) {
         return speeds[mode.ordinal()];
+    }
+
+    /** Copies mutable coordinates at submission. See {@link NavWorld#submit} for scheduling. */
+    public boolean findPathAsync(Vector3f start, Vector3f target, Executor delivery,
+            BiConsumer<NavPath, RuntimeException> callback) {
+        Vector3f from = start.clone(), to = target.clone();
+        return world.findPathAsync(this, from, to, delivery, callback);
+    }
+
+    /** Delivers null if no admissible position exists. */
+    public boolean nearestPointAsync(Vector3f position, Executor delivery, BiConsumer<Vector3f, RuntimeException> callback) {
+        Vector3f input = position.clone();
+        return world.submit(() -> {
+            Vector3f result = new Vector3f();
+            return nearestPoint(input, result) ? result : null;
+        }, delivery, callback);
+    }
+
+    /** Delivers null if no admissible sample exists. */
+    public boolean randomPointAsync(long seed, Executor delivery, BiConsumer<Vector3f, RuntimeException> callback) {
+        return world.submit(() -> {
+            Vector3f result = new Vector3f();
+            return randomPoint(seed, result) ? result : null;
+        }, delivery, callback);
     }
 
     public NavPath findPath(Vector3f start, Vector3f target) {

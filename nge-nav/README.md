@@ -331,12 +331,35 @@ platform executor, construct `new NavWorld(settings, generationExecutor, plannin
 call `dispatch(maxJobs)` from the task scheduler to submit queued planning work.
 Both executors remain caller owned.
 
+For game-loop delivery, pass the owner's enqueue method as an executor:
+
+```java
+boolean accepted = view.findPathAsync(start, goal, manager.getRunner()::enqueue, (path, error) -> {
+    if (error != null) reportFailure(error);
+    else follow(path);
+});
+```
+
+The request copies its endpoints. A full queue or closed world returns false
+without a callback. Closing a world also discards late results. Use the same
+delivery pattern with `nearestPointAsync`, `randomPointAsync` or `world.submit`.
+Do not capture live scene or physics objects in worker tasks. For continuous
+walking, `new NavSteering(view.navigator(), manager.getRunner()::enqueue)`
+keeps one guidance update in flight and ignores results for replaced targets.
+Consume its borrowed step on the owner thread before the next update.
+
+Collect physics changes on their owning thread, then apply the copied data on
+a writer thread inside `world.batch(...)`. Readers keep the previous snapshot
+until publication. Batching coalesces updates; it does not roll them back.
+
 For a cooperative platform use `NavWorld.manual(settings)` and call
 `pump(maxJobs)` from a loading/task loop. One job is one page build or one bounded
 search; this is a job-count budget, **not** a hard elapsed-time budget. These jobs
 should run in a worker when single-frame build latency matters. Generation does
 not require rendering or graphics. A failed/rejected build is observable through
-`getFailure()` and can be retried with `retryBuilds()`.
+`getFailure()` and can be retried with `retryBuilds()`. A positive second argument
+to `manual` sets a soft nanosecond budget for queued path searches. A subsequent
+pump resumes the search. Page builds and arbitrary submitted tasks are not preempted.
 
 Page and path payloads use engine-allocated direct buffers. Search uses reusable
 primitive arrays and raster scratch per worker; navigators retain a small local workspace.
