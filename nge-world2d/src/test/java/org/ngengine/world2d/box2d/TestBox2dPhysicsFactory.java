@@ -12,12 +12,46 @@ import org.ngengine.world2d.tiled.core.TiledObjectLayer;
 import org.ngengine.world2d.tiled.core.entity.TiledObjectEntity;
 import org.ngengine.world2d.tiled.core.entity.TiledTileEntity;
 import org.ngengine.world2d.tiled.core.tileset.Tile;
+import org.ngengine.world2d.tiled.core.tileset.Tileset;
+import org.ngengine.world2d.tiled.enums.Orientation;
 import org.ngengine.world2d.tiled.math2d.Point;
 import org.ngengine.world2d.tiled.util.CoordinateSystem;
 
 import com.jme3.math.Vector2f;
 
 public class TestBox2dPhysicsFactory {
+
+    @Test
+    void tileFixtureUsesTheSamePivotAsTheImage() {
+        TiledMap map = new TiledMap(7, 3);
+        map.setOrientation(Orientation.ORTHOGONAL);
+        map.setTileWidth(64);
+        map.setTileHeight(32);
+        Tileset set = new Tileset(24, 16, 0, 0);
+        set.setObjectAlignment("topright");
+        set.setTileOffset(3, -2);
+        Tile tile = new Tile(0, 0, 24, 16);
+        tile.setTileset(set);
+        tile.setFlippedHorizontally(true);
+        TiledObjectLayer shapes = new TiledObjectLayer();
+        TiledObjectEntity rect = new TiledObjectEntity(2, 4, 2, 4, 4);
+        rect.setRotation(90);
+        shapes.add(rect);
+        tile.setCollisions(shapes);
+        TiledObjectEntity object = new TiledObjectEntity(1, 50, 80, tile);
+        object.setWidth(48);
+        object.setRotation(90);
+
+        IdentityCoordinateSystem coords = new IdentityCoordinateSystem();
+        PhysicsDef def = Box2dPhysicsFactory.createBody(coords, map, object);
+        Box2dPhysicsFactory.createFixtures(def, coords, map, object);
+        b2Polygon polygon = def.getFixtureDefs().get(0).getPolygon();
+        // Child center (2,4) becomes (22,4) after reflection. Body rotation is separate.
+        assertEquals(2f, polygon.centroid.x, 0.001f);
+        assertEquals(2f, polygon.centroid.y, 0.001f);
+        assertEquals(8f, width(polygon), 0.001f);
+        assertEquals(4f, height(polygon), 0.001f);
+    }
 
     @Test
     public void tileCollisionRectangleRotationAffectsFixtureVertices() {

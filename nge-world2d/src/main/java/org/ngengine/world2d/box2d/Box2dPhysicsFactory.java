@@ -34,7 +34,6 @@ package org.ngengine.world2d.box2d;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.logging.Logger;
 
 import org.ngengine.box2d4j.b2BodyDef;
 import org.ngengine.box2d4j.b2BodyId;
@@ -45,14 +44,11 @@ import org.ngengine.box2d4j.b2ShapeDef;
 import org.ngengine.box2d4j.b2ShapeId;
 import org.ngengine.box2d4j.b2Vec2;
 import org.ngengine.platform.NGEUtils;
-import org.ngengine.world2d.PropertiesKeys;
 import org.ngengine.world2d.PropertiesKeys.phy;
-import org.ngengine.world2d.TiledWorld2dManagerComponent;
 
 import com.jme3.math.Vector2f;
 import com.jme3.util.TempVars;
 
-import org.ngengine.world2d.tiled.core.TiledBase;
 import org.ngengine.world2d.tiled.core.TiledEntity;
 import org.ngengine.world2d.tiled.core.TiledMap;
 import org.ngengine.world2d.tiled.core.entity.TiledObjectEntity;
@@ -61,15 +57,12 @@ import org.ngengine.world2d.tiled.core.tileset.Tile;
 import org.ngengine.world2d.tiled.enums.ObjectShape;
 import org.ngengine.world2d.tiled.enums.Orientation;
 import org.ngengine.world2d.tiled.util.CoordinateSystem;
+import org.ngengine.world2d.tiled.util.TilePlacement;
 
 import static org.ngengine.box2d4j.B2.*;
 
 public class Box2dPhysicsFactory {
 
-    private static final Logger logger = Logger.getLogger(Box2dPhysicsFactory.class.getName());
-
-    private static final b2Vec2 tmpVec2 = new b2Vec2();
-    private static final Vector2f tmpVec2f = new Vector2f();
 
     /**
      * Build physics definition (a BodyDef + list of FixtureDefs) for a Tiled entity.
@@ -107,110 +100,32 @@ public class Box2dPhysicsFactory {
     ) {
          
         physicsDef.fixtureDefs.clear();
-        boolean isIso = map.getOrientation() != Orientation.ORTHOGONAL;
-
+        Tile tile;
+        TilePlacement placement = new TilePlacement();
         if (entity instanceof TiledTileEntity) {
-            // Tile-layer cell with collision objects coming from the tile's collision editor
-            TiledTileEntity tileEntity = (TiledTileEntity) entity;
-            Tile tile = tileEntity.getTile();
-            if (tile == null || tile.getCollisions() == null) {
+            tile = ((TiledTileEntity) entity).getTile();
+            if (tile == null) return physicsDef;
+            placement.cell(map, tile);
+        } else if (entity instanceof TiledObjectEntity) {
+            TiledObjectEntity object = (TiledObjectEntity) entity;
+            if (object.getShape() != ObjectShape.TILE) {
+                addFixtureLocal(coords, map, object, entity, physicsDef, null);
                 return physicsDef;
             }
-
-            // Pad Y to align tile collision origin with map tile cell
-            final float hTile = (float) tile.getHeight();
-            final float padY = map.getTileHeight() - hTile;
-            final boolean wFlip = tile.isFlippedHorizontally();
-            final boolean hFlip = tile.isFlippedVertically();
-
-            for (TiledObjectEntity coll : tile.getCollisions().getObjects()) {
-                if (!Box2dHelper.isPhysicsEnabled(coll)) {
-                    continue;
-                }
-                float baseX = (float) coll.getX();
-                if (isIso) {
-                    // Isometric tiles are centered; shift X half-width
-                    baseX -= (float) tile.getWidth() * 0.5f;
-                }
-                float baseY = (float) coll.getY() + padY;
-
-                float wScale = 1f;
-                float hScale = 1f;
-
-                addFixtureLocal(
-                        coords, map,
-                        baseX, baseY,
-                        wScale, hScale,
-                        coll, entity, physicsDef,
-                        false,
-                         wFlip,
-                         hFlip
-                );
-            }
-
-        } else if (entity instanceof TiledObjectEntity) {
-            // Object layer item: could be a TILE object or a regular geometric shape
-            TiledObjectEntity obj = (TiledObjectEntity) entity;
-
-            if (obj.getShape() == ObjectShape.TILE) {
-                // A placed tile as an object; collision shapes are relative to the tile art
-                Tile tile = obj.getTile();
-                if (tile != null && tile.getCollisions() != null) {
-                    float wTile = (float) tile.getWidth();
-                    float hTile = (float) tile.getHeight();
-                    float wObject = (float) obj.getWidth();
-                    float hObject = (float) obj.getHeight();
-
-                    float wScale = wObject / wTile;
-                    float hScale = hObject / hTile;
-
-                    boolean wFlip = tile.isFlippedHorizontally();
-                    boolean hFlip = tile.isFlippedVertically();
-
-                    for (TiledObjectEntity coll : tile.getCollisions().getObjects()) {
-                        if (!Box2dHelper.isPhysicsEnabled(coll)) {
-                            continue;
-                        }
-                        
-
-                        float baseX = (float) coll.getX();
-                        float baseY = (float) coll.getY();
-
-                        // Shift from tile-local origin to tile art origin, then scale to the object size
-                        baseX += -((float) tile.getWidth() / 2f);
-                        baseY += -((float) tile.getHeight());
-
-                        baseX = (baseX / wTile) * wObject;
-                        baseY = (baseY / hTile) * hObject;
-
-                        addFixtureLocal(
-                                coords, map,
-                                baseX, baseY,
-                                wScale, hScale,
-                                coll, entity, physicsDef,
-                                false,
-                                wFlip,
-                                hFlip
-                        );
-                    }
-                }
-            } else {
-                // Regular primitive on object layer (RECTANGLE, POLYGON, ELLIPSE, etc.)
-                float baseX = -((float) obj.getWidth() * 0.5f);
-                float baseY = -((float) obj.getHeight() * 0.5f);
-
-                addFixtureLocal(
-                        coords, map,
-                        baseX, baseY,
-                        1f, 1f,
-                        obj, entity, physicsDef,
-                        isIso,
-                        false,
-                        false
-                );
-            }
+            tile = object.getTile();
+            if (tile == null) return physicsDef;
+            placement.object(map.getOrientation(), object, tile);
+        } else {
+            return physicsDef;
         }
 
+        if (tile.getCollisions() != null && placement.size.x > 0 && placement.size.y > 0) {
+            for (TiledObjectEntity collision : tile.getCollisions().getObjects()) {
+                if (Box2dHelper.isPhysicsEnabled(collision)) {
+                    addFixtureLocal(coords, map, collision, entity, physicsDef, placement);
+                }
+            }
+        }
         return physicsDef;
     }
 
@@ -277,18 +192,8 @@ public class Box2dPhysicsFactory {
      * Build a fixture for the given object, applying scaling, offsets, flips and iso transforms.
      *
      */
-    private static void addFixtureLocal(
-            CoordinateSystem coords,
-            TiledMap map,
-            float baseX, float baseY,
-            float wScale, float hScale,
-            TiledObjectEntity obj,
-            TiledEntity entity,
-            PhysicsDef def,
-            boolean isIso,
-            boolean flipX,
-            boolean flipY
-    ) {
+    private static void addFixtureLocal(CoordinateSystem coords, TiledMap map,
+            TiledObjectEntity obj, TiledEntity entity, PhysicsDef def, TilePlacement placement) {
         b2ShapeDef fixtureDef = b2DefaultShapeDef();
 
 
@@ -323,267 +228,64 @@ public class Box2dPhysicsFactory {
         // Link back to the source entity/object
         fixtureDef.userData = new Box2dUserData(entity, obj);
 
-        // Effective size of the shape in object-local space
-        final float w = ((float) obj.getWidth()) * wScale;
-        final float h = ((float) obj.getHeight()) * hScale;
+        float width = (float) obj.getWidth();
+        float height = (float) obj.getHeight();
+        if (isDegenerateCollisionObject(obj, width, height)) return;
 
-        if (isDegenerateCollisionObject(obj, w, h)) {
+        boolean polygon = obj.getShape() == ObjectShape.POLYGON;
+        boolean ellipse = obj.getShape() == ObjectShape.ELLIPSE;
+        boolean project = placement == null && map.getOrientation() == Orientation.ISOMETRIC;
+        int count = polygon ? Math.min(obj.getPoints().size(), B2_MAX_POLYGON_VERTICES) : ellipse ? 8 : 4;
+        b2Vec2[] vertices = new b2Vec2[count];
+        Vector2f point = new Vector2f();
+        for (int i = 0; i < count; i++) {
+            if (polygon) {
+                point.set(obj.getPoints().get(i));
+            } else if (ellipse) {
+                double angle = 2 * Math.PI * i / count;
+                point.set(width * 0.5f * (1 + (float) Math.cos(angle)),
+                        height * 0.5f * (1 + (float) Math.sin(angle)));
+            } else {
+                point.set(i == 1 || i == 2 ? width : 0, i >= 2 ? height : 0);
+            }
+
+            // Rotate the child in source pixels before the parent scales or reflects it.
+            // The body transform already includes the parent's rotation.
+            if (placement != null) {
+                TilePlacement.rotate(point, obj.getRotation());
+                placement.transform((float) obj.getX() + point.x, (float) obj.getY() + point.y, point);
+            } else {
+                point.addLocal(-width * 0.5f, -height * 0.5f);
+                if (project) isoDelta(coords, point.x, point.y, point);
+            }
+            vertices[i] = new b2Vec2();
+            coords.worldToPhysicsSpace(point, vertices[i]);
+        }
+
+        if (polygon) {
+            def.getFixtureDefs().add(polygonDef(fixtureDef, vertices));
             return;
         }
-
-        final float containerW;
-        final float containerH;
-        if (entity instanceof TiledObjectEntity) {
-            containerW = (float) ((TiledObjectEntity) entity).getWidth();
-            containerH = (float) ((TiledObjectEntity) entity).getHeight();
-        } else if (entity instanceof TiledTileEntity) {
-            containerW = map.getTileWidth();
-            containerH = map.getTileHeight();
-        } else {
-            containerW = (float) obj.getWidth();
-            containerH = (float) obj.getHeight();
-        }
-
-        final boolean parentIsTileObject = (entity instanceof TiledObjectEntity)
-                && ((TiledObjectEntity) entity).getShape() == ObjectShape.TILE;
-
-        switch (obj.getShape()) {
-
-            case RECTANGLE: {
-                float rotation = localShapeRotation(obj, entity);
-                if (isIso) {
-                    // Build a quad polygon by converting 4 corners via isoDelta then to physics
-                    final float[][] pts = {
-                            { baseX, baseY },
-                            { baseX + w, baseY },
-                            { baseX + w, baseY + h },
-                            { baseX, baseY + h }
-                    };
-                    for (int i = 0; i < pts.length; i++) {
-                        rotatePoint(baseX, baseY, rotation, pts[i]);
-                    }
-                    final float cx = (pts[0][0] + pts[1][0] + pts[2][0] + pts[3][0]) * 0.25f;
-                    final float cy = (pts[0][1] + pts[1][1] + pts[2][1] + pts[3][1]) * 0.25f;
-
-                    final b2Vec2[] verts = new b2Vec2[4];
-                    for (int i = 0; i < 4; i++) {
-                        float dx = pts[i][0] - cx;
-                        float dy = pts[i][1] - cy;
-                        verts[i] = new b2Vec2();
-                        isoDelta(coords, dx, dy, tmpVec2f);
-                        coords.worldToPhysicsSpace(tmpVec2f, verts[i]);
-                    }
-
-                    def.getFixtureDefs().add(convexPolygonDef(fixtureDef, verts));
-                } else {
-                    b2Vec2[] vertices = rectangleVertices(
-                            coords,
-                            baseX, baseY, w, h,
-                            rotation,
-                            containerW, containerH,
-                            parentIsTileObject,
-                            flipX, flipY
-                    );
-                    def.getFixtureDefs().add(convexPolygonDef(fixtureDef, vertices));
-                }
-                return;
-            }
-
-            case POLYGON: {
-                // Up to 8 points
-                final List<Vector2f> pts = obj.getPoints();
-                final int n = Math.min(pts.size(), 8);
-                final List<b2Vec2> vertices = new ArrayList<>(n);
-
-                if (isIso) {
-                    // For isometric, convert to deltas around screen space
-                    for (int i = 0; i < n; i++) {
-                        Vector2f p = pts.get(i);
-                        tmpVec2f.set(p.x * wScale, p.y * hScale);
-                        tmpVec2f.x += baseX;
-                        tmpVec2f.y += baseY;
-                        rotatePoint(baseX, baseY, localShapeRotation(obj, entity), tmpVec2f);
-                        isoDelta(coords, tmpVec2f.x, tmpVec2f.y, tmpVec2f);
-                        b2Vec2 v = new b2Vec2();
-                        coords.worldToPhysicsSpace(tmpVec2f, v);
-                        vertices.add(v);
-                    }
-                } else {
-                    // Orthogonal: apply flips relative to container, then to physics
-                    for (int i = 0; i < n; i++) {
-                        Vector2f p = pts.get(i);
-                        float px = p.x * wScale + baseX;
-                        float py = p.y * hScale + baseY;
-                        rotatePoint(baseX, baseY, localShapeRotation(obj, entity), tmpVec2f.set(px, py));
-                        px = tmpVec2f.x;
-                        py = tmpVec2f.y;
-
-                        if (parentIsTileObject) {
-                            if (flipX) px = -px;                 // mirror around local origin
-                            if (flipY) py = -containerH - py;    // mirror and shift by container height
-                        } else {
-                            if (flipX) px = containerW - px;     // mirror inside container bounds
-                            if (flipY) py = containerH - py;
-                        }
-
-                        b2Vec2 v2 = new b2Vec2();
-                        coords.worldToPhysicsSpace(tmpVec2f.set(px, py), v2);
-                        vertices.add(v2);
-                    }
-
-                    // If only one axis is flipped, reverse vertex order to keep winding consistent
-                    if (flipX ^ flipY) {
-                        java.util.Collections.reverse(vertices);
-                    }
-
-                }
-                def.getFixtureDefs().add(polygonDef(fixtureDef, vertices.toArray(new b2Vec2[0])));
-                return;
-            }
-
-            case ELLIPSE: {
-                // Approximate ellipse with N-gon unless it's a circle in orthogonal space
-                final int seg = 8;
-                final float rx = w * 0.5f;
-                final float ry = h * 0.5f;
-
-                if (Math.abs(rx - ry) < 1 && !isIso) {
-                    float bx = baseX;
-                    float by = baseY;
-
-                    if (parentIsTileObject) {
-                        if (flipX) bx = -(bx + w);
-                        if (flipY) by = -containerH - (by + h);
-                    } else {
-                        if (flipX) bx = containerW - (bx + w);
-                        if (flipY) by = containerH - (by + h);
-                    }
-
-                    float hx = w * 0.5f;
-
-                    // Convert half-extents to physics units
-                    coords.worldToPhysicsSpace(tmpVec2f.set(hx, hx), tmpVec2);
-                    float whx = Math.abs(tmpVec2.x);
-
-                    // Convert center to physics units
-                    coords.worldToPhysicsSpace(tmpVec2f.set(bx + hx, by + hx), tmpVec2);
-
- 
-
-                    b2Circle circle = new b2Circle(new b2Vec2(tmpVec2.x, tmpVec2.y), whx);
-                    def.getFixtureDefs().add(new PhysicsShapeDef(fixtureDef, null, circle));
-
-                } else {
-                    // Build an 8-gon approximation
-                    b2Vec2[] vertices = new b2Vec2[seg];
-                    if (isIso) {
-                        float cx = baseX + w * 0.5f;
-                        float cy = baseY + h * 0.5f;
-                        for (int i = 0; i < seg; i++) {
-                            float a = (float) (2 * Math.PI * i / seg);
-                            float px = cx + rx * (float) Math.cos(a);
-                            float py = cy + ry * (float) Math.sin(a);
-                            rotatePoint(baseX, baseY, localShapeRotation(obj, entity), tmpVec2f.set(px, py));
-                            px = tmpVec2f.x;
-                            py = tmpVec2f.y;
-                            isoDelta(coords, px - cx, py - cy, tmpVec2f);
-                            vertices[i] = new b2Vec2();
-                            coords.worldToPhysicsSpace(tmpVec2f, vertices[i]);
-                        }
-                    } else {
-                        float cx = baseX + rx;
-                        float cy = baseY + ry;
-
-                        for (int i = 0; i < seg; i++) {
-                            float a = (float) (2 * Math.PI * i / seg);
-                            float px = cx + rx * (float) Math.cos(a);
-                            float py = cy + ry * (float) Math.sin(a);
-                            rotatePoint(baseX, baseY, localShapeRotation(obj, entity), tmpVec2f.set(px, py));
-                            px = tmpVec2f.x;
-                            py = tmpVec2f.y;
-
-                            if (parentIsTileObject) {
-                                if (flipX) px = -px;
-                                if (flipY) py = -containerH - py;
-                            } else {
-                                if (flipX) px = containerW - px;
-                                if (flipY) py = containerH - py;
-                            }
-
-                            vertices[i] = new b2Vec2();
-                            coords.worldToPhysicsSpace(tmpVec2f.set(px, py), vertices[i]);
-                        }
-
-                        // Reverse order if only one axis flipped 
-                        if (flipX ^ flipY) {
-                            for (int i = 0, j = seg - 1; i < j; i++, j--) {
-                                b2Vec2 t = vertices[i];
-                                vertices[i] = vertices[j];
-                                vertices[j] = t;
-                            }
-                        }
-
-                    }
-
-                    def.getFixtureDefs().add(convexPolygonDef(fixtureDef, vertices));
-                }
-                return;
-            }
-            default: {
-
-                float rx = w * 0.5f;
-                float ry = h * 0.5f;
-
-                coords.worldToPhysicsSpace(tmpVec2f.set(rx, ry), tmpVec2);
-                float r = Math.min(Math.abs(tmpVec2.x), Math.abs(tmpVec2.y));
-
-                float cx = baseX + rx;
-                float cy = baseY + ry;
-
-                coords.worldToPhysicsSpace(tmpVec2f.set(cx, cy), tmpVec2);
-                b2Circle circle = new b2Circle(new b2Vec2(tmpVec2.x, tmpVec2.y), r);
-                def.getFixtureDefs().add(new PhysicsShapeDef(fixtureDef, null, circle));
+        if (ellipse && !project) {
+            b2Vec2 a = vertices[0];
+            b2Vec2 b = vertices[2];
+            b2Vec2 center = new b2Vec2((a.x + vertices[4].x) * 0.5f, (a.y + vertices[4].y) * 0.5f);
+            float rx = b2Distance(center, a);
+            float ry = b2Distance(center, b);
+            float dot = (a.x - center.x) * (b.x - center.x) + (a.y - center.y) * (b.y - center.y);
+            if (Math.abs(rx - ry) <= 1e-5f * rx && Math.abs(dot) <= 1e-5f * rx * ry) {
+                def.getFixtureDefs().add(new PhysicsShapeDef(fixtureDef, null, new b2Circle(center, rx)));
                 return;
             }
         }
-    }
-
-    private static b2Vec2[] rectangleVertices(
-            CoordinateSystem coords,
-            float baseX, float baseY,
-            float w, float h,
-            float rotation,
-            float containerW, float containerH,
-            boolean parentIsTileObject,
-            boolean flipX,
-            boolean flipY
-    ) {
-        float[][] pts = {
-                { baseX, baseY },
-                { baseX + w, baseY },
-                { baseX + w, baseY + h },
-                { baseX, baseY + h }
-        };
-        b2Vec2[] vertices = new b2Vec2[pts.length];
-        for (int i = 0; i < pts.length; i++) {
-            rotatePoint(baseX, baseY, rotation, pts[i]);
-            float px = pts[i][0];
-            float py = pts[i][1];
-            if (parentIsTileObject) {
-                if (flipX) px = -px;
-                if (flipY) py = -containerH - py;
-            } else {
-                if (flipX) px = containerW - px;
-                if (flipY) py = containerH - py;
-            }
-            b2Vec2 vertex = new b2Vec2();
-            coords.worldToPhysicsSpace(tmpVec2f.set(px, py), vertex);
-            vertices[i] = vertex;
-        }
-        if (flipX ^ flipY) {
+        // A reflection reverses winding. Box2D expects a counter-clockwise convex loop.
+        b2Vec2 a = vertices[0];
+        b2Vec2 b = vertices[1];
+        b2Vec2 c = vertices[2];
+        if ((b.x - a.x) * (c.y - a.y) < (b.y - a.y) * (c.x - a.x)) {
             java.util.Collections.reverse(java.util.Arrays.asList(vertices));
         }
-        return vertices;
+        def.getFixtureDefs().add(convexPolygonDef(fixtureDef, vertices));
     }
 
     private static PhysicsShapeDef polygonDef(b2ShapeDef shapeDef, b2Vec2[] vertices) {
@@ -625,32 +327,6 @@ public class Box2dPhysicsFactory {
             default:
                 throw new IllegalArgumentException("Unsupported Box2D body type: " + type);
         }
-    }
-
-    private static float localShapeRotation(TiledObjectEntity obj, TiledEntity entity) {
-        return obj == entity ? 0f : (float) obj.getRotation();
-    }
-
-    private static void rotatePoint(float originX, float originY, float rotationDegrees, Vector2f point) {
-        if (Math.abs(rotationDegrees) < 1e-6f) {
-            return;
-        }
-        float[] p = { point.x, point.y };
-        rotatePoint(originX, originY, rotationDegrees, p);
-        point.set(p[0], p[1]);
-    }
-
-    private static void rotatePoint(float originX, float originY, float rotationDegrees, float[] point) {
-        if (Math.abs(rotationDegrees) < 1e-6f) {
-            return;
-        }
-        double angle = Math.toRadians(rotationDegrees);
-        float dx = point[0] - originX;
-        float dy = point[1] - originY;
-        float cos = (float) Math.cos(angle);
-        float sin = (float) Math.sin(angle);
-        point[0] = originX + dx * cos - dy * sin;
-        point[1] = originY + dx * sin + dy * cos;
     }
 
     private static boolean isDegenerateCollisionObject(TiledObjectEntity obj, float w, float h) {

@@ -56,6 +56,38 @@ class TiledPhysicsTileSwapTest {
     }
 
     @Test
+    void collisionCanBeConfiguredBeforeAttachment() {
+        TiledPhysicsComponent physics = new TiledPhysicsComponent();
+
+        physics.setCollisionEnabled(true);
+        physics.setCollisionEnabled(false);
+        assertFalse(physics.isCollisionEnabled());
+        assertNull(physics.getBody());
+    }
+
+    @Test
+    void initialCollisionStateAppliesToTheFirstDoorBody() {
+        TiledMap map = new TiledMap(1, 1);
+        map.setTileWidth(64);
+        map.setTileHeight(64);
+        b2WorldId physicsWorld = b2CreateWorld(b2DefaultWorldDef());
+        try {
+            TiledWorld2d world = new TiledWorld2d("test", map, physicsWorld, 1, null);
+            TestPhysicsComponent physics = new TestPhysicsComponent(map, world);
+            physics.setCollisionEnabled(false);
+            physics.attach(new TiledObjectEntity(1, 32, 64, tileWithCollision(true)));
+            physics.refreshPhysics();
+
+            assertNotNull(physics.getBody());
+            assertFalse(b2Body_IsEnabled(physics.getBody()));
+            physics.setCollisionEnabled(true);
+            assertTrue(b2Body_IsEnabled(physics.getBody()));
+        } finally {
+            b2DestroyWorld(physicsWorld);
+        }
+    }
+
+    @Test
     void tileObjectRebuildsCollisionAfterAVisualOnlyState() {
         TiledMap map = new TiledMap(1, 1);
         map.setTileWidth(64);

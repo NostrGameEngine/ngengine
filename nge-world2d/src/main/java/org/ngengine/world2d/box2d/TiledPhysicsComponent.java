@@ -68,7 +68,6 @@ import org.ngengine.world2d.tiled.core.entity.TiledObjectEntity;
 import org.ngengine.world2d.tiled.core.entity.TiledTileEntity;
 import org.ngengine.world2d.tiled.core.tileset.Tile;
 import org.ngengine.world2d.tiled.enums.ObjectShape;
-import org.ngengine.world2d.tiled.enums.Orientation;
 import org.ngengine.world2d.tiled.util.CoordinateSystem;
 
 import static org.ngengine.box2d4j.B2.*;
@@ -83,8 +82,8 @@ public class TiledPhysicsComponent extends AbstractComponent
     private b2WorldId bodyWorld;
 
     private Tile lastTile;
-    private double entityX = Double.MIN_VALUE, entityY = Double.MIN_VALUE;
-    private double entityAngle = Double.MIN_VALUE;
+    private double entityX = Double.POSITIVE_INFINITY, entityY = Double.POSITIVE_INFINITY;
+    private double entityAngle = Double.POSITIVE_INFINITY;
 
   
     private Boolean needsUpdate = true;
@@ -139,7 +138,6 @@ public class TiledPhysicsComponent extends AbstractComponent
             try(TempVars vars = TempVars.get()){
                 Vector2f v = vars.vect2d;
                 coords.physicsToWorldSpace(tmpVec2, v);    
-                fixCoords(v);
                 coords.worldToGridSpace(v.x, v.y, v);
                 entity.setX(v.x);
                 entity.setY(v.y);
@@ -239,6 +237,11 @@ public class TiledPhysicsComponent extends AbstractComponent
      * @param enabled {@code true} when the entity should participate in physics
      */
     public void setCollisionEnabled(boolean enabled) {
+        // Map logic may set a door's initial state before its physics component is attached.
+        if (getComponentManager() == null) {
+            collisionEnabled = enabled;
+            return;
+        }
         TiledWorld2d world = getInstanceOf(TiledWorld2d.class);
         if (world != null && world.isDuringPhysicsStep()) {
             world.runAfterPhysicsStep(() -> setCollisionEnabled(enabled));
@@ -380,6 +383,7 @@ public class TiledPhysicsComponent extends AbstractComponent
             if(def==null) {
                 def = Box2dPhysicsFactory.createBody(coords, tiledMap, entity);
                 this.body = b2CreateBody(phy, def.getBodyDef());
+                entityX = Double.POSITIVE_INFINITY;
                 reportedX = Float.NaN;
             }
 
@@ -503,9 +507,6 @@ public class TiledPhysicsComponent extends AbstractComponent
                         TiledObjectEntity obj = (TiledObjectEntity) entity;
                         if (obj.getShape() == ObjectShape.TILE) {
                             pos.set((float) obj.getX(), (float) obj.getY());
-                            if (tiledMap.getOrientation() == Orientation.ORTHOGONAL) {
-                                pos.x += (float) obj.getWidth() * 0.5f;
-                            }
                         } else {
                             pos.set((float) obj.getX() + (float) obj.getWidth() * 0.5f,
                                     (float) obj.getY() + (float) obj.getHeight() * 0.5f);
@@ -533,13 +534,6 @@ public class TiledPhysicsComponent extends AbstractComponent
                     if (entity instanceof TiledObjectEntity) {
                         TiledObjectEntity obj = (TiledObjectEntity) entity;
                         coords.physicsToWorldSpace(vb, pos);
-                                        fixCoords(pos);
-
-                        //   if(
-                        // obj.getShape() == ObjectShape.TILE&&    
-                        // tiledMap.getOrientation() == Orientation.ORTHOGONAL){
-                        //     pos.x-=((float) obj.getTile().getWidth() )* 0.5f;
-                        // }
                         coords.worldToGridSpace(pos.x, pos.y, pos);
 
                      
@@ -572,16 +566,6 @@ public class TiledPhysicsComponent extends AbstractComponent
             Box2dFixtureDebugDumper.dumpFixture(coords, body, shape);
         }
         debugFixturesDumped = true;
-    }
-
-    private void fixCoords(Vector2f pos) {
-        TiledMap tiledMap = getInstanceOf(TiledMap.class);
-        TiledObjectEntity obj = getInstanceOf(TiledObjectEntity.class);
-        if (obj.getShape() == ObjectShape.TILE && tiledMap.getOrientation() == Orientation.ORTHOGONAL) {
-            pos.x -= ((float) obj.getTile().getWidth()) * 0.5f;
-        }
-
-        
     }
 
     private void applyNetworkAuthorityBodyMode(ComponentManager mng, TiledBase entry) {
