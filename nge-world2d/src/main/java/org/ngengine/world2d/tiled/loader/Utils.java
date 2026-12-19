@@ -57,35 +57,36 @@ public final class Utils {
      * @return the corrected asset path
      */
     public static String toJmeAssetPath(AssetManager assetManager, AssetKey<?> key, String src) {
-        /*
-         * 1st: try to locate it with assetManager. No need to handle the src
-         * path unless assetManager can't locate it.
-         */
-        if (assetManager.locateAsset(new AssetKey<>(src)) != null) {
-            return src;
+        return resolveAssetPath(assetManager, key, src, false);
+    }
+
+    /**
+     * Resolve the logical Tiled image name even when only its encoded sibling
+     * is shipped. Keep the logical name so the texture loader can select a
+     * 2D Basis asset or a pre-sliced texture array as appropriate.
+     */
+    public static String toJmeTextureAssetPath(AssetManager assetManager, AssetKey<?> key, String src) {
+        return resolveAssetPath(assetManager, key, src, true);
+    }
+
+    private static String resolveAssetPath(AssetManager assetManager, AssetKey<?> key, String src,
+            boolean allowBasisSibling) {
+        String path = src.replace('\\', '/');
+        if (hasAsset(assetManager, path, allowBasisSibling)) {
+            return path;
         }
 
-        /*
-         * 2nd: In JME I suppose that all the files needed are in the same
-         * folder, that's why I cut the filename and contact it to
-         * key.getFolder().
-         */
-        String dest = src.replace("\\\\", "/");
-        int idx = dest.lastIndexOf("/");
-        if (idx >= 0) {
-            dest = key.getFolder() + src.substring(idx + 1);
-        } else {
-            dest = key.getFolder() + dest;
+        // Preserve the legacy flattened layout fallback used for older projects.
+        String fallback = key.getFolder() + path.substring(path.lastIndexOf('/') + 1);
+        if (!fallback.equals(path) && hasAsset(assetManager, fallback, allowBasisSibling)) {
+            return fallback;
         }
+        throw new IllegalArgumentException("Can't locate asset: " + src);
+    }
 
-        /*
-         * 3rd: try to locate it again.
-         */
-        if (assetManager.locateAsset(new AssetKey<>(dest)) != null) {
-            return dest;
-        } else {
-            throw new IllegalArgumentException("Can't locate asset: " + src);
-        }
+    private static boolean hasAsset(AssetManager assetManager, String path, boolean allowBasisSibling) {
+        return assetManager.locateAsset(new AssetKey<>(path)) != null
+                || (allowBasisSibling && assetManager.locateAsset(new AssetKey<>(path + ".basis")) != null);
     }
 
     public static XmlNode getChildByTag(XmlNode node, String tag) {

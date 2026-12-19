@@ -107,7 +107,7 @@ public final class ImageLoader {
         String assetPath = null;
         // load an image from file or decode from the CDATA.
         if (source != null) {
-            assetPath = toJmeAssetPath(assetManager, assetKey, assetKey.getFolder() + source);
+            assetPath = toJmeTextureAssetPath(assetManager, assetKey, assetKey.getFolder() + source);
             source = assetPath;
             textureArray = probeTextureArray ? loadTextureArray(assetPath) : null;
             if (textureArray == null || width == 0 || height == 0) {
