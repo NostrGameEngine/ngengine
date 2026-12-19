@@ -75,7 +75,9 @@ final class NavQuery {
     private int stepX, stepY, stepZ;
     private long[] linkDestinations = new long[0];
     private byte[] linkArcs = new byte[0];
-    private final long[] edgeFrom, edgeTo;
+    private final long[] edgeFrom, edgeTo, edgeEpoch;
+    private int[] nearestPages = new int[32];
+    private boolean localEdges;
     private final byte[] edgeClear;
     private long edgeRevision = Long.MIN_VALUE;
     private long edgeSurfaceRevision = Long.MIN_VALUE;
@@ -136,18 +138,20 @@ final class NavQuery {
         slots = new int[capacity];
         route = new int[search ? settings.maxPathPoints : 0];
         int edges = search ? Math.min(65536, capacity * 4) : 0;
-        edgeFrom = new long[edges]; edgeTo = new long[edges]; edgeClear = new byte[edges];
+        edgeEpoch = new long[edges]; edgeFrom = new long[edges]; edgeTo = new long[edges]; edgeClear = new byte[edges];
     }
 
     void bind(NavSnapshot snapshot, NavView view) {
         this.snapshot = snapshot;
         this.view = view;
         if (snapshot != null && (edgeRevision != snapshot.revision || edgeView == null || edgeView.get() != view)) {
+            localEdges = view.planeSupport && view.modes == NavMode.WALK.mask()
+                    && view.radius + settings.cellSize * 2 <= settings.chunkSize * settings.cellSize;
             NavGeometry[] previous = edgeGeometry == null ? null : edgeGeometry.get();
             // New traversal links do not change ordinary edge clearance. Moving
             // obstacles do, even when they preserve the rasterized floor revision.
             if (edgeSurfaceRevision != snapshot.surfaceRevision || edgeView == null || edgeView.get() != view
-                    || !Arrays.equals(previous, snapshot.geometry)) Arrays.fill(edgeFrom, 0);
+                    || !localEdges && !Arrays.equals(previous, snapshot.geometry)) Arrays.fill(edgeFrom, 0);
             exhaustedBegin = 0;
             edgeRevision = snapshot.revision; edgeView = new java.lang.ref.WeakReference<>(view);
             edgeSurfaceRevision = snapshot.surfaceRevision; edgeGeometry = new java.lang.ref.WeakReference<>(snapshot.geometry);
@@ -238,7 +242,28 @@ final class NavQuery {
         float span = settings.cellSize * settings.chunkSize;
         float poseReach = Math.max(view.radius, view.height * .5f);
         if (view.allows(NavMode.WALK)) poseReach += view.radius * (1 / Math.max(FastMath.cos(view.maxSlope), .001f) - 1);
-        for (NavChunk chunk : snapshot.chunks) {
+        // Keep serial order for ties and budget exhaustion. Fall back to the dense
+        // array if enumerating the bounding box would cost more than scanning it.
+        double range = (distance + poseReach + settings.cellSize) / span;
+        int x0 = (int) Math.floor(px / span - range), x1 = (int) Math.floor(px / span + range);
+        int y0 = (int) Math.floor(py / span - range), y1 = (int) Math.floor(py / span + range);
+        int z0 = settings.planar ? 0 : (int) Math.floor(pz / span - range);
+        int z1 = settings.planar ? 0 : (int) Math.floor(pz / span + range);
+        int pages = snapshot.chunks.length;
+        boolean indexed = (x1 - (double) x0 + 1) * (y1 - (double) y0 + 1) * (z1 - (double) z0 + 1) < pages
+                && x1 < Integer.MAX_VALUE && y1 < Integer.MAX_VALUE && z1 < Integer.MAX_VALUE;
+        if (indexed) {
+            pages = 0;
+            for (int z = z0; z <= z1; z++) for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++) {
+                int index = snapshot.index(x, y, z);
+                if (index < 0) continue;
+                if (pages == nearestPages.length) nearestPages = Arrays.copyOf(nearestPages, pages * 2);
+                nearestPages[pages++] = index;
+            }
+            Arrays.sort(nearestPages, 0, pages);
+        }
+        for (int page = 0; page < pages; page++) {
+            NavChunk chunk = snapshot.chunks[indexed ? nearestPages[page] : page];
             if (Thread.currentThread().isInterrupted()) throw new java.util.concurrent.CancellationException("Navigation query interrupted");
             if (!chunk.hasSurfaces && !view.allows(NavMode.FLY)) continue;
             // Query-space pages are orthonormal. Reject distant pages before
@@ -466,7 +491,10 @@ final class NavQuery {
                                 boolean stepping = pass == 1 && needsStep(ref, candidate);
                                 if (pass == 1 && !stepping) continue;
                                 int edge = edgeSlot(ref, candidate);
-                                byte cached = view.policy == null && edgeFrom[edge] == ref && edgeTo[edge] == candidate ? edgeClear[edge] : 0;
+                                long epoch = localEdges && face == 5 && chunk.face(node) == 5
+                                        ? snapshot.clearanceEpoch[snapshot.index(chunk.key.x, chunk.key.y, chunk.key.z)]
+                                        : snapshot.revision;
+                                byte cached = view.policy == null && edgeEpoch[edge] == epoch && edgeFrom[edge] == ref && edgeTo[edge] == candidate ? edgeClear[edge] : 0;
                                 if (cached < 0) {
                                     if (mode == NavMode.WALK && nextMode == NavMode.WALK) blockedWalk = true;
                                     continue;
@@ -505,9 +533,13 @@ final class NavQuery {
                                     // A blocked stance cannot be reached by any incoming edge.
                                     // Cache it in the same table instead of repeating a whole step sweep.
                                     int stance = edgeSlot(candidate, candidate);
-                                    byte standing = edgeFrom[stance] == candidate && edgeTo[stance] == candidate ? edgeClear[stance] : 0;
+                                    long stanceEpoch = localEdges && face == 5
+                                            ? snapshot.clearanceEpoch[snapshot.index(neighbor.key.x, neighbor.key.y, neighbor.key.z)]
+                                            : snapshot.revision;
+                                    byte standing = edgeEpoch[stance] == stanceEpoch && edgeFrom[stance] == candidate && edgeTo[stance] == candidate ? edgeClear[stance] : 0;
                                     boolean clear = standing > 0 || standing == 0 && NavCollision.clear(snapshot, view, p1, n1);
                                     if (standing == 0) {
+                                        edgeEpoch[stance] = stanceEpoch;
                                         edgeFrom[stance] = edgeTo[stance] = candidate;
                                         edgeClear[stance] = (byte) (clear ? 1 : -1);
                                     }
@@ -520,7 +552,7 @@ final class NavQuery {
                                         clear = supported(p0, p1, ascent, stepping);
                                     // Geometry and actor settings are immutable. Obstacle publication
                                     // changes the revision; caller-defined cost policies remain uncached.
-                                    if (view.policy == null) { edgeFrom[edge] = ref; edgeTo[edge] = candidate; edgeClear[edge] = (byte) (clear ? 1 : -1); }
+                                    if (view.policy == null) { edgeEpoch[edge] = epoch; edgeFrom[edge] = ref; edgeTo[edge] = candidate; edgeClear[edge] = (byte) (clear ? 1 : -1); }
                                     if (!clear) {
                                         if (mode == NavMode.WALK && nextMode == NavMode.WALK) blockedWalk = true;
                                         continue;
@@ -718,10 +750,12 @@ final class NavQuery {
         int z1 = settings.planar ? 0 : (int) Math.floor((Math.max(boundsFrom.z, boundsTo.z) + padding) / span);
         if ((x1 - (long) x0 + 1) * (y1 - (long) y0 + 1) * (z1 - (long) z0 + 1) > settings.localChecks) return false;
         for (int z = z0; z <= z1; z++) for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++) {
-            NavChunk chunk = snapshot.chunk(x, y, z);
-            if (chunk == null) continue;
-            for (int source = 0; source < chunk.geometry.length + snapshot.obstacles.length; source++) {
-                NavGeometry geometry = source < chunk.geometry.length ? chunk.geometry[source] : snapshot.obstacles[source - chunk.geometry.length];
+            int index = snapshot.index(x, y, z);
+            if (index < 0) continue;
+            NavChunk chunk = snapshot.chunks[index];
+            NavGeometry[] obstacles = snapshot.obstacles[index];
+            for (int source = 0; source < chunk.geometry.length + obstacles.length; source++) {
+                NavGeometry geometry = source < chunk.geometry.length ? chunk.geometry[source] : obstacles[source - chunk.geometry.length];
                 if (source < chunk.geometry.length && (geometry.flags & NavGeometry.MOVABLE_OBSTACLE) != 0) continue;
                 if (view.ignoredMovableObstacle != 0 && view.ignoredMovableObstacle == geometry.movableObstacleId) continue;
                 if (

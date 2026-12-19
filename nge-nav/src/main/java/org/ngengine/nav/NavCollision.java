@@ -61,10 +61,12 @@ final class NavCollision {
             int z1 = settings.planar ? 0 : (int) Math.floor((vars.vect5.z + ez) / span);
             if ((x1 - (long) x0 + 1) * (y1 - (long) y0 + 1) * (z1 - (long) z0 + 1) > settings.localChecks) return false;
             for (int z = z0; z <= z1; z++) for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++) {
-                NavChunk page = snapshot.chunk(x, y, z);
-                if (page == null) return false;
-                for (int source = 0; source < page.geometry.length + snapshot.obstacles.length; source++) {
-                    NavGeometry geometry = source < page.geometry.length ? page.geometry[source] : snapshot.obstacles[source - page.geometry.length];
+                int index = snapshot.index(x, y, z);
+                if (index < 0) return false;
+                NavChunk page = snapshot.chunks[index];
+                NavGeometry[] obstacles = snapshot.obstacles[index];
+                for (int source = 0; source < page.geometry.length + obstacles.length; source++) {
+                    NavGeometry geometry = source < page.geometry.length ? page.geometry[source] : obstacles[source - page.geometry.length];
                     if ((geometry.flags & NavGeometry.SUPPORT_ONLY) != 0) continue;
                     if (source < page.geometry.length && (geometry.flags & NavGeometry.MOVABLE_OBSTACLE) != 0) continue;
                     if (view.ignoredMovableObstacle != 0 && view.ignoredMovableObstacle == geometry.movableObstacleId) continue;
