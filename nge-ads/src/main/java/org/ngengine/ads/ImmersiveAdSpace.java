@@ -40,11 +40,13 @@ import com.jme3.renderer.TextureUnitException;
 import com.jme3.texture.Texture;
 import com.jme3.util.MipMapGenerator;
 import java.io.ByteArrayInputStream;
+import java.net.URI;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Objects;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -80,7 +82,6 @@ public class ImmersiveAdSpace {
     protected volatile Consumer<Boolean> offerCallback = null;
     protected volatile AdBidEvent currentBid = null;
     protected volatile Instant loadingSince;
-    protected volatile boolean confirmed = false;
 
     public ImmersiveAdSpace(
         Supplier<BoundingVolume> boundSupplier,
@@ -116,12 +117,31 @@ public class ImmersiveAdSpace {
     }
 
     public void openLink() {
-        AdBidEvent bid = get();
-        if (bid != null) {
+        click(offerId, link -> NGEPlatform.get().openInWebBrowser(link));
+    }
+
+    boolean click(String expectedOfferId, Consumer<String> openBrowser) {
+        Consumer<Boolean> callback = offerCallback;
+        AdBidEvent bid = currentBid;
+        if (callback == null || bid == null || !Objects.equals(offerId, expectedOfferId)) return false;
+
+        try {
+            // The snapshot resolves the campaign's offer placeholder on the linked bid.
             String link = bid.getLink();
-            logger.info("Opening ad link: " + link);
-            NGEPlatform.get().openInWebBrowser(link);
+            URI uri = URI.create(link);
+            if (!"https".equalsIgnoreCase(uri.getScheme()) || uri.getHost() == null ||
+                    uri.getUserInfo() != null || link.contains("$OFFER_ID")) {
+                return false;
+            }
+            offerCallback = null;
+            openBrowser.accept(link);
+        } catch (RuntimeException e) {
+            if (Objects.equals(offerId, expectedOfferId) && offerCallback == null) offerCallback = callback;
+            logger.warning("Could not open ad landing page");
+            return false;
         }
+        callback.accept(true);
+        return true;
     }
 
     public AdSize getSize() {
@@ -169,28 +189,32 @@ public class ImmersiveAdSpace {
     }
 
     public void setCurrentOffer(String offerId, Consumer<Boolean> callback) {
+        cancel();
+        this.currentBid = null;
         this.offerId = offerId;
         this.offerCallback = callback;
     }
 
-    public void confirm() {
-        if(confirmed) return;
-        confirmed = true;
-        if (offerCallback != null) {
-            offerCallback.accept(true);
-            offerCallback = null;
-        }
+    public void cancel() {
+        Consumer<Boolean> callback = offerCallback;
+        offerCallback = null;
+        if (callback != null) callback.accept(false);
     }
 
-    public void cancel() {
-        if (offerCallback != null) {
-            offerCallback.accept(false);
-            offerCallback = null;
-        }
+    void finishOffer(String id) {
+        if (!Objects.equals(offerId, id)) return;
+        offerId = null;
+        currentBid = null;
+        cancel();
+        setUpdateNeeded();
     }
 
     public String getCurrentOfferId() {
         return offerId;
+    }
+
+    boolean hasClickableAd() {
+        return currentBid != null && offerCallback != null;
     }
 
     public void setUpdateNeeded() {
@@ -215,7 +239,7 @@ public class ImmersiveAdSpace {
             throw new IllegalArgumentException("Unsupported MIME type: " + mimeType);
         }
 
-        currentBid = bid;
+        String id = offerId;
         switch (mimeType) {
             case IMAGE_JPEG:
             case IMAGE_PNG:
@@ -232,20 +256,28 @@ public class ImmersiveAdSpace {
                                 MipMapGenerator.generateMipMaps(tx.getImage());
 
                                 runner.enqueue(() -> {
+                                    if (!Objects.equals(id, offerId)) return;
                                     try {
                                         rm.preload(tx);
                                     } catch (TextureUnitException e) {
                                         e.printStackTrace();
                                     }
                                     runner.enqueue(() -> {
-                                        applyTexture.accept(tx);
+                                        if (!Objects.equals(id, offerId)) return;
+                                        try {
+                                            applyTexture.accept(tx);
+                                            currentBid = bid;
+                                        } catch (RuntimeException error) {
+                                            finishOffer(id);
+                                        }
                                     });
                                 });
                             } catch (Exception e) {
-                                e.printStackTrace();
+                                throw new IllegalStateException("Could not prepare ad texture", e);
                             }
                             return null;
-                        });
+                        })
+                        .catchException(error -> runner.enqueue(() -> finishOffer(id)));
                     break;
                 }
             default:

@@ -213,13 +213,14 @@ public class ImmersiveAdComponent  extends AbstractComponent implements  LogicFr
                     priceSlot,
                     space.getSupportedMimeTypes()
                 );
-                this.displayClient.registerAdspace(aspace);
+                AdsDisplayClient client = this.displayClient;
+                client.registerAdspace(aspace);
                 NGEPlatform
                     .get()
                     .registerFinalizer(
                         space,
                         () -> {
-                            this.displayClient.unregisterAdspace(aspace);
+                            client.unregisterAdspace(aspace);
                         }
                     );
                 return aspace;
@@ -266,7 +267,7 @@ public class ImmersiveAdComponent  extends AbstractComponent implements  LogicFr
                     continue; // Skip if not visible
                 }
 
-                if (space.getCurrentOfferId() != null) {
+                if (space.hasClickableAd()) {
                     viewer.select(space);
                 }
 
@@ -278,17 +279,20 @@ public class ImmersiveAdComponent  extends AbstractComponent implements  LogicFr
                     Function<AdBidEvent, Boolean> filter = space.getFilter() != null ? space.getFilter() : this.filter;
 
                     Runner mainRunner = getInstanceOf(MainThreadRunner.class);
-                    this.displayClient.loadNextAd(
+                    AdsDisplayClient client = this.displayClient;
+                    client.loadNextAd(
                             aspace,
                             space.getSize().getWidth(),
                             space.getSize().getHeight(),
                             bid -> {
+                                // The release dependency still uses "link"; snapshots use "click".
+                                String action = bid.getActionType().getValue();
                                 NostrPublicKey bidAuthor = bid.getPubkey();
                                 return NGEPlatform
                                     .get()
                                     .wrapPromise((res, rej) -> {
                                         res.accept(
-                                            !(
+                                            ("click".equals(action) || "link".equals(action)) && !(
                                                 isAdvertiserListBlack &&
                                                 advertisersList != null &&
                                                 advertisersList.contains(bidAuthor)
@@ -302,6 +306,10 @@ public class ImmersiveAdComponent  extends AbstractComponent implements  LogicFr
                                     .get()
                                     .wrapPromise((res, rej) -> {
                                         mainRunner.run(() -> {
+                                            if (displayClient != client) {
+                                                res.accept(false);
+                                                return;
+                                            }
                                             for (ImmersiveAdListener listener : listeners) {
                                                 try {
                                                     listener.onBidAssigned(space, bidEvent);
@@ -309,17 +317,26 @@ public class ImmersiveAdComponent  extends AbstractComponent implements  LogicFr
                                                     logger.warning("Error in listener: " + e.getMessage());
                                                 }
                                             }
-                                            space.setCurrentOffer(offer.getId(), s -> res.accept(s));
-                                            space.set(renderManager, assetManager, bidEvent, mainRunner);
-                                            space.clearUpdateNeeded();
+                                            try {
+                                                space.setCurrentOffer(offer.getId(), res);
+                                                space.clearUpdateNeeded();
+                                                space.set(renderManager, assetManager, bidEvent, mainRunner);
+                                            } catch (RuntimeException error) {
+                                                logger.warning("Could not display ad: " + error.getClass().getSimpleName());
+                                                space.finishOffer(offer.getId());
+                                            }
                                         });
                                     });
                             },
-                            (neg, offer, success, message) -> {}
+                            (neg, offer, success, message) -> {
+                                if (success) mainRunner.run(() -> space.finishOffer(offer.getId()));
+                            }
                         )
-                        .catchException(err -> {
-                            space.setUpdateNeeded();
-                        });
+                        .catchException(err -> mainRunner.run(() -> {
+                            if (displayClient == client && space.getCurrentOfferId() == null) {
+                                space.setUpdateNeeded();
+                            }
+                        }));
                 }
             }
         }
@@ -383,6 +400,7 @@ public class ImmersiveAdComponent  extends AbstractComponent implements  LogicFr
 
         NostrKeyPairSigner signer = new NostrKeyPairSigner(new NostrKeyPair(userAdKey));
         PenaltyStorage penaltyStorage = new PenaltyStorage(store.getVStore());
+        Runner mainRunner = getInstanceOf(MainThreadRunner.class);
         displayClient =
             new AdsDisplayClient(
                 pool,
@@ -390,17 +408,26 @@ public class ImmersiveAdComponent  extends AbstractComponent implements  LogicFr
                 taxonomy,
                 penaltyStorage,
                 (neg, offer, reason) -> {
-                    onAdRefresh(neg, offer, reason);
+                    mainRunner.run(() -> onAdRefresh(neg, offer, reason));
                 }
             );
     }
 
     @Override
     public void onDisable( ComponentManager mng) {
-        this.pool.close();
         if (displayClient != null) {
-            displayClient.close();
+            AdsDisplayClient client = displayClient;
             displayClient = null;
+            client.close();
+        }
+        adspaceCache.clear();
+        this.pool.close();
+        for (WeakReference<ImmersiveAdGroup> ref : groups) {
+            ImmersiveAdGroup group = ref.get();
+            if (group == null) continue;
+            for (ImmersiveAdSpace space : group.getSpaces()) {
+                if (space != null) space.finishOffer(space.getCurrentOfferId());
+            }
         }
     }
 
@@ -420,9 +447,7 @@ public class ImmersiveAdComponent  extends AbstractComponent implements  LogicFr
                     spaceIt.remove();
                     continue;
                 }
-                if (space.getCurrentOfferId() == offer.getId()) {
-                    space.setUpdateNeeded();
-                }
+                space.finishOffer(offer.getId());
             }
         }
     }

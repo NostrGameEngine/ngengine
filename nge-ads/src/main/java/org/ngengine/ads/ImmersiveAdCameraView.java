@@ -38,15 +38,15 @@ import com.jme3.math.Ray;
 import com.jme3.renderer.Camera;
 import com.jme3.renderer.Camera.FrustumIntersect;
 import java.time.Duration;
+import java.util.Objects;
 import org.ngengine.components.ComponentManager;
 import org.ngengine.gui.guix.win.NToast;
 import org.ngengine.gui.guix.win.NWindowManagerComponent;
 import org.ngengine.gui.guix.win.NToast.ToastType;
-import org.ngengine.nostrads.protocol.AdBidEvent;
-import org.ngengine.nostrads.protocol.types.AdActionType;
 import org.ngengine.picker.CameraPicker;
 import org.ngengine.picker.CameraPickerBehavior;
 import org.ngengine.picker.CloserVisibleCameraPickerBehavior;
+import org.ngengine.platform.NGEPlatform;
 
 public class ImmersiveAdCameraView implements ImmersiveAdViewer {
 
@@ -56,6 +56,7 @@ public class ImmersiveAdCameraView implements ImmersiveAdViewer {
     private NToast currentToast;
     private CameraPickerBehavior pickerBehavior;
     private ImmersiveAdSpace lastSpace;
+    private String lastOfferId;
     private String calloutPrefix = "Press action to";
 
     public ImmersiveAdCameraView(ComponentManager mng, Camera cam) {
@@ -82,31 +83,25 @@ public class ImmersiveAdCameraView implements ImmersiveAdViewer {
     @Override
     public void showInfo(ImmersiveAdSpace space, String description, String callToAction) {
         NWindowManagerComponent windowManager = mng.getComponent(NWindowManagerComponent.class);
-        if (windowManager != null && lastSpace != space) {
+        String offerId = space == null ? null : space.getCurrentOfferId();
+        if (windowManager != null && (lastSpace != space || !Objects.equals(lastOfferId, offerId))) {
             if (currentToast != null) {
                 currentToast.removeFromParent();
             }
             if (space != null) {
-                AdActionType actionType = space.get().getActionType();
-                if(actionType==AdActionType.ATTENTION){
-                    space.confirm();
-                }
+                String action = callToAction == null || callToAction.isBlank() ? "open the link" : callToAction;
                 NToast toast = windowManager.showToast(
                     ToastType.INFO,
-                    description + "\n    " + calloutPrefix + " " + callToAction,
+                    description + "\n    " + calloutPrefix + " " + action,
                     Duration.ofMinutes(1));
 
-                toast.addActionListener(id -> {
-                    space.openLink();
-                    if(actionType==AdActionType.ACTION){
-                        space.confirm();
-                    }
-                });
+                toast.addActionListener(id -> space.click(offerId, link -> NGEPlatform.get().openInWebBrowser(link)));
                 currentToast = toast;
                     
             }
         }
         lastSpace = space;
+        lastOfferId = offerId;
     }
 
     @Override
@@ -135,11 +130,6 @@ public class ImmersiveAdCameraView implements ImmersiveAdViewer {
                         return ray;
                     }
                 };
-        }
-
-        AdBidEvent bid = space.get();
-        if(bid.getActionType()==AdActionType.VIEW){
-            space.confirm();
         }
 
         CollisionResult res = CameraPicker.pick(space.getBounds(), cam, pickerBehavior);
