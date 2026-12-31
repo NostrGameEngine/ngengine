@@ -277,8 +277,7 @@ jobs:
         if: >-
           matrix.deploy == true &&
           (github.event_name == 'release' && github.event.release.prerelease == true ||
-           github.event_name == 'push' && github.ref == 'refs/heads/master' &&
-           vars.NGE_PUBLISH_SNAPSHOTS == 'true')
+           github.event_name == 'push' && github.ref == 'refs/heads/master')
         env:
           SONATYPE_USERNAME: ${{ secrets.SONATYPE_USERNAME }}
           SONATYPE_PASSWORD: ${{ secrets.SONATYPE_PASSWORD }}
@@ -289,8 +288,13 @@ jobs:
           if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
               export VERSION=${GITHUB_REF#refs/tags/}
               export VERSION="${VERSION}rc-SNAPSHOT"
-              echo "Publishing snapshot $VERSION"
+          else
+              # next2 owns the unqualified snapshot consumed by the release catalog.
+              base=$(awk -F= '/^jmeVersion[[:space:]]*=/ {gsub(/[[:space:]]/, "", $2); print $2}' gradle.properties)
+              [[ "$base" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+              export VERSION="${base}-master-SNAPSHOT"
           fi
+          echo "Publishing snapshot $VERSION"
           ./gradlew --no-daemon --no-parallel configureVersionInfo \
           -PjmeVersionName="$VERSION" \
           -PskipPrebuildLibraries=true \
